@@ -6,7 +6,7 @@
 (function (RaFi) {
   "use strict";
 
-  const { element, link, where, gradeBadge, gradeText, evidenceList, ackControls, syncList, timeLabel, ongoingTag, isToday, dayKey, dayLabel, byPriority, GRADE } = RaFi.dom;
+  const { element, link, where, gradeBadge, gradeText, evidenceSummary, ackControls, syncList, timeLabel, ongoingTag, isToday, dayKey, dayLabel, byPriority, GRADE } = RaFi.dom;
   const { store } = RaFi;
 
   const LOAD_LIMIT = 500; // api.js의 처음 읽기와 같은 값
@@ -22,7 +22,9 @@
   ];
   const NO_ROI = "none";
 
-  // 다른 화면에 다녀와도 고른 조건이 남도록 화면 밖에 둔다
+  // 다른 화면에 다녀와도 고른 조건이 남도록 화면 밖에 둔다.
+  // 남는 게 편하지만, 돌아왔을 때 "왜 이것만 보이지"가 되지 않도록
+  // 걸려 있는 조건을 목록 바로 위에 늘 적는다 (drawActive).
   const filters = {
     period: "week",
     status: "all",
@@ -30,6 +32,32 @@
     roi: "",
     skipCleaning: false,
   };
+
+  // "조건 초기화"가 돌아갈 자리이자, 무엇을 "걸려 있는 조건"으로 볼지 가르는 기준
+  const DEFAULTS = { period: "week", status: "all", roi: "", skipCleaning: false };
+
+  function isFiltered() {
+    return (
+      filters.period !== DEFAULTS.period ||
+      filters.status !== DEFAULTS.status ||
+      filters.roi !== DEFAULTS.roi ||
+      filters.skipCleaning !== DEFAULTS.skipCleaning ||
+      filters.grades.size !== Object.keys(GRADE).length
+    );
+  }
+
+  function resetFilters() {
+    filters.period = DEFAULTS.period;
+    filters.status = DEFAULTS.status;
+    filters.roi = DEFAULTS.roi;
+    filters.skipCleaning = DEFAULTS.skipCleaning;
+    filters.grades = new Set(Object.keys(GRADE));
+  }
+
+  function labelOf(options, id) {
+    const found = options.find(([value]) => value === id);
+    return found ? found[1] : id;
+  }
 
   function mount(root) {
     const crumbs = element("p", "crumbs");
@@ -56,6 +84,7 @@
       const label = element("label", "check");
       const input = element("input");
       input.type = "checkbox";
+      input.value = grade;
       input.checked = filters.grades.has(grade);
       input.addEventListener("change", () => {
         if (input.checked) filters.grades.add(grade);
@@ -91,8 +120,10 @@
     const list = element("ol", "alerts");
     const empty = element("p", "muted empty");
     const footer = element("p", "muted small");
+    // 걸려 있는 조건 줄. 결과 바로 위에 붙여야 "이 목록이 왜 이런지"가 같이 읽힌다
+    const activeBar = element("div", "active-filters");
     const panel = element("section", "panel");
-    panel.append(list, empty, footer);
+    panel.append(activeBar, list, empty, footer);
     root.append(crumbs, head, controls, panel);
 
     let roiOptionsFor = null;
@@ -114,9 +145,73 @@
       roiSelect.value = filters.roi;
     }
 
+    // 조건을 지웠을 때 조작부(체크박스·선택상자)도 같이 맞춰 그린다.
+    // 안 그러면 조건은 풀렸는데 체크는 남아 있는 상태가 된다
+    function syncControls() {
+      for (const input of gradeBox.querySelectorAll("input")) input.checked = filters.grades.has(input.value);
+      roiSelect.value = filters.roi;
+      cleaningInput.checked = filters.skipCleaning;
+    }
+
+    function drawActive() {
+      const { room } = store.state;
+      const chips = [];
+
+      // 기간은 "불러온 전체"일 때만 조건이 없는 상태다
+      if (filters.period !== "all") {
+        chips.push([labelOf(PERIODS, filters.period), () => { filters.period = "all"; }]);
+      }
+      if (filters.status !== "all") {
+        chips.push([`${labelOf(STATUSES, filters.status)}만`, () => { filters.status = "all"; }]);
+      }
+      if (filters.grades.size !== Object.keys(GRADE).length) {
+        const names = [...filters.grades]
+          .sort((a, b) => GRADE[a].order - GRADE[b].order)
+          .map((grade) => GRADE[grade].action);
+        chips.push([`등급: ${names.join(", ") || "없음"}`, () => { filters.grades = new Set(Object.keys(GRADE)); }]);
+      }
+      if (filters.roi) {
+        const zone = room && room.zones[filters.roi];
+        const name = filters.roi === NO_ROI ? "위치 미상" : zone ? zone.name : filters.roi;
+        chips.push([`구역: ${name}`, () => { filters.roi = ""; }]);
+      }
+      if (filters.skipCleaning) {
+        chips.push(["청소 시간대 제외", () => { filters.skipCleaning = false; }]);
+      }
+
+      activeBar.replaceChildren();
+      activeBar.hidden = chips.length === 0;
+      if (!chips.length) return;
+
+      activeBar.append(element("span", "active-label", "걸려 있는 조건"));
+      for (const [text, clear] of chips) {
+        const chip = element("span", "filter-chip");
+        const remove = element("button", "", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `${text} 조건 지우기`);
+        remove.addEventListener("click", () => {
+          clear();
+          render();
+        });
+        chip.append(element("span", "", text), remove);
+        activeBar.append(chip);
+      }
+      if (isFiltered()) {
+        const reset = element("button", "reset", "조건 초기화");
+        reset.type = "button";
+        reset.addEventListener("click", () => {
+          resetFilters();
+          render();
+        });
+        activeBar.append(reset);
+      }
+    }
+
     function render() {
       const { state } = store;
       renderRoiOptions();
+      syncControls();
+      drawActive();
 
       const all = [...state.alerts.values()];
       const base = all.filter(matchesExceptStatus);
@@ -240,7 +335,8 @@
     if (alert.in_cleaning_window) head.append(element("span", "tag", "청소 시간대"));
     head.append(timeLabel(alert.started_at));
 
-    item.append(head, evidenceList(alert), ackControls(alert, state.acking.get(alert.alert_id), store.ack));
+    // 목록에는 근거 한 줄만. 전문은 경보 상세에서 본다
+    item.append(head, evidenceSummary(alert), ackControls(alert, state.acking.get(alert.alert_id), store.ack));
     return item;
   }
 

@@ -265,23 +265,139 @@ body.offline .ack { pointer-events: none; opacity: 0.5; }
   50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--l2) 0%, transparent); }
 }
 
-.live-banner {
+
+/* ---------- 개요: 조치 레인 ----------
+   집계가 아니라 할 일이 맨 위에 온다. 한 건 안에서 읽는 순서가 곧 판단 순서다:
+   등급 → 어디 → 왜 → 얼마나 됐나 → 확인 처리 */
+
+.lane {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+.lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.lane-head h2 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.lane-count { font-size: 0.88rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lane-head .more { margin-left: auto; }
+
+.acts { list-style: none; margin: 0; padding: 0; }
+.act {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px 24px;
+  align-items: center;
+  padding: 18px 20px;
+  border-left: 6px solid var(--line-strong);
+}
+.act + .act { border-top: 1px solid var(--line); }
+.act.L2 { border-left-color: var(--l2-line); background: var(--l2-bg); }
+.act.L1 { border-left-color: var(--l1-line); }
+.act.L3 { border-left-color: var(--l3-line); }
+
+.act-main { min-width: 0; display: grid; gap: 7px; }
+.act-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* 어디인지가 이 화면에서 가장 큰 글자다 */
+.act-where {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--text);
+  text-decoration: none;
+}
+.act.L2 .act-where { color: var(--l2-text); }
+.act-where:hover { text-decoration: underline; }
+
+.act-side { display: grid; gap: 10px; justify-items: stretch; }
+.elapsed {
+  font-size: 0.88rem;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 지금 확인은 채운 버튼, 나머지는 테두리 버튼. 채운 것이 화면에 하나뿐이게 한다 */
+.act .ack {
+  min-height: 52px;
+  padding: 0 26px;
+  border: 0;
+  background: var(--l2);
+  color: var(--on-l2);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.act .ack:hover:not(:disabled) { background: var(--l2-hover); }
+.act.L1 .ack,
+.act.L3 .ack {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 2px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.act.L1 .ack:hover:not(:disabled),
+.act.L3 .ack:hover:not(:disabled) { background: var(--fixture); }
+
+.lane-clear { padding: 20px; color: var(--ok-text); font-weight: 600; }
+
+/* 청소 시간대는 오탐이 많아 기본으로 접어 둔다 */
+.folded {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 16px;
-  margin-bottom: 20px;
+  gap: 10px 14px;
   padding: 14px 20px;
-  border-radius: var(--radius);
-  background: var(--l2);
-  color: var(--on-l2);
-  text-decoration: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.92rem;
+  color: var(--muted);
 }
-.live-banner .grade { font-weight: 700; }
-.live-banner .ongoing { color: var(--on-l2); }
-.live-banner .ongoing::before { background: var(--on-l2); }
-.live-banner .where { flex: 1 1 240px; font-size: 1.1rem; font-weight: 700; }
-.live-banner .go { padding: 8px 14px; border-radius: var(--radius); background: var(--surface); color: var(--l2-text); font-weight: 700; }
+.folded span { flex: 1 1 auto; }
+
+/* 숫자는 레인 아래 한 줄로. 조치보다 커지지 않는다 */
+.stats { display: flex; flex-wrap: wrap; border-top: 1px solid var(--line); }
+.stat { flex: 1 1 140px; padding: 12px 20px; border-right: 1px solid var(--line); }
+.stat:last-child { border-right: 0; }
+.stat-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.stat-value {
+  margin-top: 2px;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.stat-value small { font-size: 0.82rem; font-weight: 400; color: var(--muted); letter-spacing: 0; }
+
+@media (max-width: 660px) {
+  .act { grid-template-columns: minmax(0, 1fr); }
+  .act-side { justify-items: stretch; }
+  .elapsed { text-align: left; }
+  .act .ack { width: 100%; }
+  .act-where { font-size: 1.5rem; }
+  .stat { flex: 1 1 50%; border-right: 0; }
+}
 
 /* ---------- 개요: 오늘 시간 막대 ---------- */
 
@@ -387,16 +503,6 @@ select {
   .message-row .summary { grid-column: 1 / -1; }
 }
 
-.summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
-}
-.card .label { color: var(--muted); font-size: 0.88rem; margin-bottom: 4px; }
-.card .value { font-size: 1.9rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.card .sub { font-size: 0.9rem; font-weight: 400; color: var(--muted); }
-
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -469,31 +575,55 @@ button:disabled { cursor: default; opacity: 0.6; }
 
 /* ---------- 개요: 확인할 경보 ---------- */
 
-.queue { list-style: none; margin: 8px -20px 0; padding: 0; }
-.queue-item {
+/* ---------- 경보 목록: 걸려 있는 조건 ----------
+   filters는 화면 밖에 있어 다른 화면에 다녀와도 남는다.
+   그 편의가 "왜 이것만 보이지"가 되지 않도록 결과 바로 위에 늘 적고,
+   하나씩(×) 또는 전부(초기화) 지울 수 있게 한다 */
+
+.active-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  padding: 10px 20px;
-  border-top: 1px solid var(--line);
+  gap: 8px 10px;
+  margin: -16px -20px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
 }
-.queue-item.L2 { background: var(--l2-bg); box-shadow: inset 3px 0 0 var(--l2); }
-.queue-link {
-  display: flex;
-  flex: 1 1 320px;
-  flex-wrap: wrap;
+.active-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.filter-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 8px 12px;
+  gap: 2px;
   min-height: 44px;
-  color: var(--text);
-  text-decoration: none;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
-.queue-link:hover .where { text-decoration: underline; }
-.queue-link .where { font-weight: 600; }
-.queue-link .time { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.filter-chip button {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+.filter-chip button:hover:not(:disabled) { background: var(--fixture); color: var(--text); }
+.active-filters .reset { margin-left: auto; min-height: 44px; }
 
 /* ---------- 경보 목록 ---------- */
+
 
 .alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 
@@ -511,6 +641,17 @@ button:disabled { cursor: default; opacity: 0.6; }
 .alert .time { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ---------- 판단 근거 ---------- */
+
+/* 목록용 한 줄 요약. 숫자가 자리를 지켜야 위아래 행을 눈으로 비교할 수 있다 */
+.evidence-summary {
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.evidence-summary .source { font-weight: 600; color: var(--text); }
+.alert.acked .evidence-summary .source { color: inherit; }
+.evidence-summary .sep { padding: 0 6px; opacity: 0.5; }
 
 .evidence { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: var(--muted); font-size: 0.9rem; }
 .evidence-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }

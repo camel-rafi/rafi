@@ -247,6 +247,48 @@
     return list;
   }
 
+  // 목록용 근거 한 줄.
+  // 목록에서는 "어느 장비가 얼마나 확신했고, 얼마나 길었나"만 있으면 훑을 수 있다.
+  // 근거 전문은 경보 상세에서 본다 (목록에 다 펼치면 500건이 불릿 벽이 된다).
+  //   레이더 0.86 · RF 0.91 · 1분 12초 · 갱신 23회
+  function evidenceSummary(alert) {
+    const box = element("p", "evidence-summary");
+    const groups = groupEvidence(alert.evidence);
+    if (!groups.length) {
+      box.append(element("span", "muted", "근거 없음"));
+      return box;
+    }
+
+    // 출처별 가장 높은 점수 (레이더 사건이 여럿이면 가장 높은 것)
+    const best = new Map();
+    for (const group of groups) {
+      const previous = best.get(group.source);
+      if (previous === undefined || group.latest.score > previous) best.set(group.source, group.latest.score);
+    }
+
+    // 출처는 항상 같은 순서로 (레이더 → RF). 근거가 들어온 순서를 따르면
+    // 행마다 자리가 바뀌어 위아래로 훑을 때 비교가 안 된다
+    const parts = [];
+    for (const source of Object.keys(SOURCE)) {
+      if (!best.has(source)) continue;
+      parts.push(element("span", "source", `${SOURCE[source]} ${best.get(source).toFixed(2)}`));
+    }
+
+    const start = Math.min(...groups.map((g) => new Date(g.start).getTime()));
+    const end = Math.max(...groups.map((g) => new Date(g.end).getTime()));
+    parts.push(duration(end - start));
+
+    // 레이더는 사건 중 2초마다 갱신을 보낸다. 횟수가 근거의 두께를 보여 준다
+    const updates = groups.reduce((n, g) => n + (g.source === "radar" ? g.history.length + 1 : 0), 0);
+    if (updates) parts.push(`갱신 ${updates}회`);
+
+    parts.forEach((part, index) => {
+      if (index) box.append(element("span", "sep", "·"));
+      box.append(part);
+    });
+    return box;
+  }
+
   // options.history: 이전 갱신을 펼쳐 볼 수 있게 한다 (경보 상세)
   // options.openHistory: 펼친 묶음의 key 모음 (Set). 다시 그려도 펼침 상태가 유지되도록 화면이 들고 있는다
   function evidenceList(alert, options = {}) {
@@ -356,6 +398,7 @@
     eventSpan,
     latestRadarGroup,
     ongoingTag,
+    evidenceSummary,
     evidenceList,
     ackControls,
     syncList,
