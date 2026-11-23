@@ -24,9 +24,12 @@ from rafi.common.messages import (
     DeviceStatus,
     DeviceStatusMessage,
     RadarDetectionMessage,
+    RadarOccupancyMessage,
     RadarStatusMessage,
     RfStatusMessage,
     RfWindowMessage,
+    RoomOccupancy,
+    RoomOccupancyMessage,
     SensorMessage,
 )
 from rafi.rf.judge import RfJudge
@@ -34,6 +37,7 @@ from rafi.server.alerts import record_detection
 from rafi.server.config import RoomView, load_config
 from rafi.server.devices import DeviceTracker
 from rafi.server.live import LiveHub, server_envelope
+from rafi.server.occupancy import OccupancyTracker
 from rafi.server.storage import Storage
 
 DEFAULT_CONFIG_PATH = Path("config/rafi.yaml")
@@ -48,8 +52,15 @@ def create_app(
 ) -> FastAPI:
     config = load_config(config_path)
     devices = DeviceTracker(config.devices, timedelta(seconds=config.device_timeout_sec))
+    occupancy = OccupancyTracker(list(config.rooms))
     rf_judge = RfJudge()
     hub = LiveHub()
+
+    def broadcast_occupancy(now: datetime) -> None:
+        for room in occupancy.changes(now):
+            hub.broadcast(
+                RoomOccupancyMessage(type="room.occupancy", payload=room, **server_envelope(now))
+            )
 
     async def watch_devices() -> None:
         # 장비가 끊기면 메시지가 오지 않으므로 수신 시점이 아니라 주기적으로 확인한다
@@ -62,6 +73,7 @@ def create_app(
                         type="device.status", payload=status, **server_envelope(now)
                     )
                 )
+            broadcast_occupancy(now)  # 레이더 메시지가 끊긴 것도 여기서 알아챈다
 
     def detections_from(message: SensorMessage) -> list[Detection]:
         if isinstance(message, RadarDetectionMessage):
@@ -128,11 +140,18 @@ def create_app(
                 message.payload.error,
                 now=now,
             )
+        if accepted and isinstance(message, RadarOccupancyMessage):
+            occupancy.update(device.room, message.payload.person_count, now)
+            broadcast_occupancy(now)  # 바뀌었으면 다음 확인 주기를 기다리지 않고 바로 알린다
         return {"status": "accepted" if accepted else "duplicate"}
 
     @app.get("/api/v1/devices")
     async def list_devices() -> list[DeviceStatus]:
         return devices.statuses(now=datetime.now().astimezone())
+
+    @app.get("/api/v1/occupancy")
+    async def list_occupancy() -> list[RoomOccupancy]:
+        return occupancy.statuses(now=datetime.now().astimezone())
 
     @app.get("/api/v1/rooms")
     async def list_rooms() -> dict[str, RoomView]:

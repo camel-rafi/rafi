@@ -34,10 +34,13 @@ ASSETS = [
     "/js/views/plan.js",
     "/js/views/home.js",
     "/js/views/alerts.js",
+    "/js/views/pose.js",
     "/js/views/detail.js",
     "/js/views/room3d.js",
     "/js/views/space.js",
     "/js/views/devices.js",
+    "/demo/pose/index.json",
+    "/demo/pose/sample-20261116.json",
 ]
 
 
@@ -64,3 +67,11 @@ def test_rooms_include_cleaning_windows(client):
         {"start": "10:00:00", "end": "10:30:00"},
         {"start": "16:00:00", "end": "16:30:00"},
     ]
+
+
+def test_pose_demo_index_points_to_existing_clips(client):
+    index = client.get("/demo/pose/index.json").json()
+    for entry in index["clips"]:
+        clip = client.get(f"/demo/pose/{entry['file']}").json()
+        assert clip["format"] == "rafi-pose-clip/1"
+        assert all(len(frame[1]) == len(clip["joints"]) * 3 for frame in clip["frames"] if frame[1])

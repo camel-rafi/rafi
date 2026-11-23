@@ -13,12 +13,13 @@
   }
 
   async function loadSnapshot() {
-    const [rooms, devices, alerts] = await Promise.all([
+    const [rooms, devices, alerts, occupancy] = await Promise.all([
       getJson("/rooms"),
       getJson("/devices"),
       getJson("/alerts?limit=500"),
+      getJson("/occupancy"),
     ]);
-    return { rooms, devices, alerts };
+    return { rooms, devices, alerts, occupancy };
   }
 
   function getDevices() {

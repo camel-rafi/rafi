@@ -200,6 +200,12 @@ body.offline .ack { pointer-events: none; opacity: 0.5; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .chip.toggle { min-height: 0; border: 1px solid var(--line-strong); background: var(--surface); }
 .chip.toggle[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+/* 칸 사용 여부: 색이 아니라 글자와 표시 모양(꽉 찬 사각형 / 빈 사각형)으로 구분한다.
+   경보가 아니므로 등급·연결 색을 빌려 쓰지 않는다.
+   테두리를 두지 않는다 — 테두리가 있는 칩은 '알림 소리'처럼 누르는 것이다 */
+.chip.occupancy.in-use { font-weight: 700; }
+.occupancy-mark { width: 10px; height: 10px; border: 2px solid currentColor; box-sizing: border-box; }
+.chip.occupancy.in-use .occupancy-mark { background: currentColor; }
 
 /* ---------- 화면 공통 ---------- */
 
@@ -719,6 +725,78 @@ button:disabled { cursor: default; opacity: 0.6; }
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- 경보 상세: 자세 다시 보기 (js/views/pose.js) ----------
+   자세 SVG의 단위는 cm다. 선 굵기는 vector-effect로 화면 px에 고정한다 */
+.pose { margin-bottom: 20px; }
+.pose .panel-head { align-items: center; margin-bottom: 8px; }
+.pose-title { display: flex; align-items: center; gap: 10px; }
+.pose-title h2 { margin: 0; }
+.pose-source.camera_reference { background: var(--l3-bg); color: var(--l3-text); font-weight: 700; }
+.pose-note { margin-bottom: 14px; }
+
+.pose-body { display: grid; grid-template-columns: 1fr 1fr minmax(220px, 0.9fr); gap: 16px; }
+@media (max-width: 900px) {
+  .pose-body { grid-template-columns: 1fr 1fr; }
+  .pose-info { grid-column: 1 / -1; }
+}
+.pose-view { display: grid; grid-template-rows: auto 1fr; margin: 0; border: 1px solid var(--line); background: var(--surface-2); }
+.pose-view-name { padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
+.pose-view svg { display: block; width: 100%; height: 340px; }
+.pose-bone { stroke: var(--text); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.pose-bone.weak { stroke: var(--line-strong); stroke-width: 2; stroke-dasharray: 4 4; }
+.pose-head { fill: none; stroke: var(--text); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.pose-head.weak { stroke: var(--line-strong); stroke-width: 2; stroke-dasharray: 4 4; }
+.pose-hand { fill: var(--accent); }
+.pose-hand-ring { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.pose-trail { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.pose-floor { stroke: var(--line-strong); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pose-floor-label { fill: var(--muted); font-size: 6px; }
+.pose-missing { fill: var(--muted); font-size: 7px; }
+
+.pose-info { display: grid; gap: 12px; align-content: start; margin: 0; padding: 12px 14px; border: 1px solid var(--line); }
+.pose-info dt { color: var(--muted); font-size: 0.8rem; }
+.pose-info dd { margin: 2px 0 0; }
+.pose-clock { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pose-state { font-weight: 700; }
+.pose-state.in { color: var(--text); }
+.pose-state.in::before { content: "● "; color: var(--bar-radar); }
+.pose-state.out { color: var(--muted); font-weight: 500; }
+.pose-reasons { margin: 4px 0 0; padding-left: 18px; }
+
+.pose-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--muted); font-size: 0.85rem; }
+.pose-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.pose-key { display: inline-block; width: 22px; }
+.pose-key-bone { height: 3px; background: var(--text); }
+.pose-key-weak { height: 0; border-top: 2px dashed var(--line-strong); }
+.pose-key-hand { width: 10px; height: 10px; margin: 0 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent); }
+.pose-key-trail { height: 2px; background: var(--accent); opacity: 0.45; }
+
+.pose-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 10px; }
+.pose-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.pose-buttons button { min-width: 44px; min-height: 44px; }
+.pose-buttons .pose-play { min-width: 112px; border-color: var(--text); background: var(--text); color: var(--surface); font-weight: 700; }
+.pose-buttons .pose-play:hover:not(:disabled) { background: var(--text); opacity: 0.88; }
+.pose-time { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.pose-scrub { position: relative; height: 44px; }
+.pose-scrub-track { position: absolute; left: 0; right: 0; top: 18px; height: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+.pose-scrub-event { position: absolute; top: 14px; height: 16px; background: var(--bar-radar); }
+.pose-scrub-tick { position: absolute; top: 14px; width: 1px; height: 16px; background: var(--tick); }
+.pose-scrub-mark { position: absolute; top: 0; transform: translateX(-50%); color: var(--text); font-size: 0.75rem; font-weight: 700; line-height: 1; white-space: nowrap; }
+.pose-scrub-head { position: absolute; top: 6px; width: 3px; height: 32px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.pose-scrub input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pose-scrub:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+.pose-scrub-axis { position: relative; height: 18px; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.pose-scrub-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.pose-scrub-axis span:first-child { transform: none; }
+.pose-scrub-axis span:last-child { transform: translateX(-100%); }
+@media (max-width: 600px) {
+  .pose-view svg { height: 240px; }
+  .pose-scrub-axis span:not(:first-child):not(:last-child) { display: none; }
+}
+/* 시간 흐름 막대 위의 지금 위치 */
+.timeline-head { position: absolute; top: -4px; width: 3px; height: 26px; margin-left: -1px; background: var(--text); pointer-events: none; }
 
 /* ---------- 공간 보기 (3D) ---------- */
 

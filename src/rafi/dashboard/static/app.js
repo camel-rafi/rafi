@@ -37,6 +37,8 @@
       notify.onAlert(previous, message.payload);
     } else if (message.type === "device.status") {
       store.putDevice(message.payload);
+    } else if (message.type === "room.occupancy") {
+      store.putOccupancy(message.payload);
     }
   }
 
@@ -88,6 +90,8 @@
       }
     }
 
+    if (["all", "occupancy", "connection"].includes(change.kind)) renderOccupancy();
+
     if (change.kind === "all" || change.kind === "alert") {
       const count = store.unackedAlerts().length;
       const badge = document.getElementById("nav-unacked");
@@ -95,6 +99,18 @@
       badge.hidden = count === 0;
       notify.setUnackedCount(count);
     }
+  }
+
+  // 칸 사용 여부 (레이더의 사람 있음 판단). 구역은 쓰지 않는다.
+  // 레이더 정보가 끊겼거나 서버와 끊겼으면 숨긴다. 끊긴 건 장비 칩과 경고 띠가 따로 알린다
+  function renderOccupancy() {
+    const chip = document.getElementById("occupancy");
+    const occupied = store.state.connected ? store.roomOccupied() : null;
+    chip.hidden = occupied === null;
+    if (occupied === null) return;
+    chip.className = `chip occupancy ${occupied ? "in-use" : "vacant"}`;
+    chip.replaceChildren(element("span", "occupancy-mark"), occupied ? "칸 사용 중" : "칸 비어 있음");
+    chip.querySelector(".occupancy-mark").setAttribute("aria-hidden", "true");
   }
 
   // 장비가 끊기면 무엇을 판단하지 못하는지 알린다 (융합 규칙: L2는 레이더와 RF가 모두 있어야 한다)
@@ -145,14 +161,15 @@
 
   store.subscribe((change) => {
     renderHeader(change);
+    if (change.kind === "occupancy") return; // 사용 여부는 머리글만 쓴다. 화면을 다시 그리지 않는다
     screen.update(change);
   });
 
   api.connectLive({
     onOpen: async (ws) => {
       try {
-        const { rooms, devices, alerts } = await api.loadSnapshot();
-        store.setSnapshot(rooms, devices, alerts);
+        const { rooms, devices, alerts, occupancy } = await api.loadSnapshot();
+        store.setSnapshot(rooms, devices, alerts, occupancy);
         store.setConnected(true);
       } catch (error) {
         console.error(error);

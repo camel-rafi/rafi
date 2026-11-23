@@ -6,6 +6,7 @@
 //   { kind: "alert", id }      경보 하나가 생기거나 바뀜
 //   { kind: "ack", id }        확인 처리 중·실패 표시가 바뀜
 //   { kind: "devices" }        장비 상태가 바뀜
+//   { kind: "occupancy" }      칸 사용 여부가 바뀜 (머리글만 쓴다)
 //   { kind: "connection" }     서버 연결 여부가 바뀜
 //   { kind: "tick" }           시간이 흘렀음 (30초마다, 시각에 따라 달라지는 표시용)
 //   { kind: "ongoing" }        진행 중인 경보가 바뀜 (사건이 끝났거나 새로 이어짐)
@@ -28,6 +29,8 @@
     roomId: null,
     room: null,
     devices: new Map(),
+    // room → { occupied: true | false | null }. null은 레이더 재실 정보가 끊긴 것 (표시하지 않음)
+    occupancy: new Map(),
     alerts: new Map(),
     acking: new Map(), // alert_id → "pending" | "failed"
   };
@@ -48,10 +51,11 @@
     for (const listener of listeners) listener(change);
   }
 
-  function setSnapshot(rooms, devices, alerts) {
+  function setSnapshot(rooms, devices, alerts, occupancy = []) {
     // M2는 칸 하나만 표시한다
     [state.roomId, state.room] = Object.entries(rooms)[0] || [null, null];
     state.devices = new Map(devices.map((d) => [d.device_id, d]));
+    state.occupancy = new Map(occupancy.map((o) => [o.room, o]));
     state.alerts = new Map(alerts.map((a) => [a.alert_id, a]));
     for (const alertId of [...state.acking.keys()]) {
       const alert = state.alerts.get(alertId);
@@ -98,6 +102,17 @@
   function putDevice(device) {
     state.devices.set(device.device_id, device);
     notify({ kind: "devices" });
+  }
+
+  function putOccupancy(occupancy) {
+    state.occupancy.set(occupancy.room, occupancy);
+    notify({ kind: "occupancy" });
+  }
+
+  // 지금 보는 칸이 사용 중이면 true, 비어 있으면 false, 레이더 정보가 없으면 null
+  function roomOccupied() {
+    const occupancy = state.occupancy.get(state.roomId);
+    return occupancy ? occupancy.occupied : null;
   }
 
   function setDevices(devices) {
@@ -148,6 +163,8 @@
     setSnapshot,
     putAlert,
     putDevice,
+    putOccupancy,
+    roomOccupied,
     setDevices,
     setConnected,
     tick,

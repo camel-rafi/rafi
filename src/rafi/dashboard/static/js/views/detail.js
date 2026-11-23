@@ -1,16 +1,23 @@
 // 2 · 경보 상세: 경보 하나의 근거·시간 흐름·위치를 보고 확인 처리한다
+// 레이더 사건에 자세 클립이 있으면 시간 흐름 아래에 '자세 다시 보기'를 붙인다 (js/views/pose.js)
 
 (function (RaFi) {
   "use strict";
 
   const { element, link, clock, dateTime, where, gradeBadge, evidenceList, groupEvidence, eventSpan, latestRadarGroup, ongoingTag, ackControls } = RaFi.dom;
-  const { store, plan } = RaFi;
+  const { store, plan, pose } = RaFi;
 
   function mount(root, [idText]) {
     const alertId = Number(idText);
     let lastSig = null;
     // 2초마다 다시 그려도 "이전 갱신"을 펼친 상태가 사건별로 유지되도록 화면이 기억한다
     const view = { openHistory: new Set() };
+    // 자세 재생기는 사건(event_id)마다 한 번 만들고, 다시 그릴 때 같은 것을 옮겨 붙인다 (재생 위치 유지)
+    const players = new Map();
+    const redraw = () => {
+      lastSig = null;
+      update({ kind: "all" });
+    };
 
     function update(change) {
       if (change.kind === "devices" || change.kind === "connection" || change.kind === "tick") return;
@@ -35,12 +42,47 @@
         return;
       }
       const { nodes, drawLater } = render(alert, view);
+      const poses = posePanels(alert, players, redraw);
+      // 재생기 단추에 초점이 있었으면 옮겨 붙인 뒤 되돌린다
+      const focused = poses.some((p) => p.node.contains(document.activeElement)) ? document.activeElement : null;
+      nodes.splice(3, 0, ...poses.map((p) => p.node)); // 시간 흐름 바로 아래
       root.replaceChildren(...nodes);
+      if (focused) focused.focus();
+      bindTimeline(root, poses);
       if (drawLater) drawLater(); // 화면에 붙은 뒤라야 평면도가 글자 크기를 잴 수 있다
     }
 
     update({ kind: "all" });
-    return { update };
+    return {
+      update,
+      unmount() {
+        for (const player of players.values()) player.stop();
+      },
+    };
+  }
+
+  // 자세 클립이 있는 레이더 사건마다 재생기. 클립을 아직 읽는 중이면 다 읽은 뒤 다시 그린다
+  function posePanels(alert, players, redraw) {
+    const panels = [];
+    for (const group of groupEvidence(alert.evidence)) {
+      if (group.source !== "radar" || !group.eventId) continue;
+      const clip = pose.request(group.eventId, redraw);
+      if (!clip) continue;
+      if (!players.has(group.eventId)) players.set(group.eventId, pose.createPlayer(clip));
+      const player = players.get(group.eventId);
+      player.setEvent(group);
+      panels.push({ group, node: player.node, player });
+    }
+    return panels;
+  }
+
+  function bindTimeline(root, poses) {
+    const panel = root.querySelector(".timeline");
+    if (!panel) return;
+    for (const { group, player } of poses) {
+      const track = panel.querySelector(`.timeline-track[data-key="${CSS.escape(group.key)}"]`);
+      if (track) player.bindTimeline(track, Number(panel.dataset.t0), Number(panel.dataset.t1));
+    }
   }
 
   function render(alert, view) {
@@ -109,11 +151,14 @@
     const t0 = Math.min(...groups.map((g) => ms(g.start)));
     const t1 = Math.max(t0 + MIN_AXIS_MS, ...groups.map((g) => ms(g.end)));
     const position = (t) => `${(((t - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
+    panel.dataset.t0 = String(t0); // 자세 재생기가 지금 위치 선을 그릴 때 쓴다
+    panel.dataset.t1 = String(t1);
 
     const rows = element("div", "timeline-rows");
     for (const group of groups) {
       const span = eventSpan(group.start, group.end);
       const track = element("div", "timeline-track");
+      track.dataset.key = group.key;
       track.setAttribute("role", "img");
       track.setAttribute("aria-label", `${group.label} ${span}`);
       const isCurrent = current && current.key === group.key;

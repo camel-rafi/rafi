@@ -150,6 +150,12 @@ class DeviceStatus(Model):
     error: str | None = None
 
 
+class RoomOccupancy(Model):
+    room: str = Field(min_length=1)
+    occupied: bool | None = None  # 최근 레이더 재실 정보가 없으면 None (화면은 표시하지 않음)
+    last_seen: AwareDatetime | None = None  # 서버가 마지막으로 받은 시각
+
+
 # ---------- envelope ----------
 
 
@@ -198,6 +204,11 @@ class AlertUpdatedMessage(Envelope):
 class DeviceStatusMessage(Envelope):
     type: Literal["device.status"]
     payload: DeviceStatus
+
+
+class RoomOccupancyMessage(Envelope):
+    type: Literal["room.occupancy"]
+    payload: RoomOccupancy
 
 
 SensorMessage = Annotated[

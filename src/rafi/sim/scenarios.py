@@ -34,6 +34,8 @@ IDLE_UPLINK = 500  # 바이트/초. RF 판단 임계값(20,000)보다 훨씬 적
 CAMERA_UPLINK = 60_000  # 바이트/초. 영상 전송
 QUIET_GAP_SEC = 130  # demo에서 시나리오끼리 융합 시간창(120초) 밖으로 떨어뜨린다
 METHOD = "fake-v1"
+# 대시보드의 자세 다시 보기 시연 자료(static/demo/pose/index.json)가 이 접두어의 사건에 붙는다
+POSE_DEMO_EVENT_PREFIX = f"{RADAR_ID}-pose-demo-"
 
 
 class Clock:
@@ -140,6 +142,24 @@ class Simulator:
         result = self._send(message)
         self.log(f"[{self._time()}] 레이더 판단 {roi} {seconds}초 → {result}")
 
+    def radar_event_update(self, roi: str, event_id: str, start_at: datetime, reasons: list[str], score: float) -> None:
+        """진행 중인 사건의 갱신을 보낸다. 실제 레이더처럼 같은 event_id로 2초마다 보낸다."""
+        payload = RadarDetection(
+            source="radar",
+            event_start=start_at,
+            event_end=self.clock.now(),
+            roi=roi,
+            score=score,
+            method=METHOD,
+            reasons=reasons,
+            event_id=event_id,
+        )
+        message = RadarDetectionMessage(
+            type="radar.detection", payload=payload, **self._envelope(RADAR_ID)
+        )
+        result = self._send(message)
+        self.log(f"[{self._time()}] 레이더 사건 갱신 {roi} {event_id} → {result}")
+
     def set_camera(self, on: bool) -> None:
         self.camera_on = on
         self.log(f"[{self._time()}] 카메라 전송 {'시작' if on else '끝'}")
@@ -173,6 +193,33 @@ class Simulator:
 
 def detection(roi: str, seconds: int = 10) -> Action:
     return lambda sim: sim.radar_detection(roi, seconds)
+
+
+def pose_demo_event() -> list[tuple[int, Action]]:
+    """자세 시연 자료와 같은 길이(14초)의 레이더 사건. 1초에 시작해 2초마다 갱신한다.
+
+    실행할 때마다 event_id가 달라서, 확인 처리한 이전 시연 경보에 이어 붙지 않는다.
+    """
+    state: dict = {}
+
+    def begin(sim: "Simulator") -> None:
+        state["event_id"] = f"{POSE_DEMO_EVENT_PREFIX}{uuid4().hex[:8]}"
+        state["start"] = sim.clock.now()
+
+    def update(seconds: int, last: bool) -> Action:
+        def act(sim: "Simulator") -> None:
+            reasons = [f"디스펜서 위 손 머묾 {seconds}초 (가짜 송신기)"]
+            if last:
+                reasons.append("머리 숙임 9초 (가짜 송신기)")
+            score = round(0.62 + 0.04 * (seconds // 2 - 1), 2)
+            sim.radar_event_update("dispenser_top", state["event_id"], state["start"], reasons, score)
+
+        return act
+
+    steps: list[tuple[int, Action]] = [(1, begin)]
+    for seconds in range(2, 15, 2):
+        steps.append((1 + seconds, update(seconds, last=seconds == 14)))
+    return steps
 
 
 def camera(on: bool) -> Action:
@@ -225,6 +272,13 @@ SCENARIOS = {
                 (4, camera(True)),
                 (23, camera(False)),
             ],
+        ),
+        Scenario(
+            "pose-demo",
+            "레이더 사건 14초 (2초마다 갱신, 자세 다시 보기 시연 자료가 붙음)",
+            "L1",
+            duration_sec=16,
+            steps=pose_demo_event(),
         ),
         Scenario(
             "sensor-fail",
