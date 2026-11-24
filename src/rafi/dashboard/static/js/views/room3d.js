@@ -24,7 +24,7 @@
     radar: [Math.PI, 0.75],
   };
 
-  const KIND = { radar: "레이더", rf: "RF" };
+  const KIND = { radar: "행동 감지 센서", rf: "전파 감지 센서" };
 
   function create(container) {
     const svg = svgElement("svg", {
@@ -118,10 +118,10 @@
         .filter(([zoneId]) => zoneId !== "stall" && (zoneId === selected || grades.has(zoneId)))
         .map(([zoneId, zone]) => ({ zoneId, zone }));
       for (const { zoneId, zone } of namedZones) {
-        // 이름 앞에 등급 글립을 붙인다. 3D 면은 보는 각도에 따라 색이 달라 보이므로
-        // 색 외의 단서가 평면도보다 더 필요하다 (배지·평면도와 같은 기호를 쓴다)
+        // 이름 앞에 등급 코드를 붙인다. 3D 면은 보는 각도에 따라 색이 달라 보이므로
+        // 색 외의 단서가 평면도보다 더 필요하다 (배지·평면도와 같은 글자를 쓴다)
         const grade = grades.get(zoneId) || "";
-        const name = grade ? `${GRADE[grade].glyph} ${zone.name}` : zone.name;
+        const name = grade ? `${GRADE[grade].code} ${zone.name}` : zone.name;
         nodes.push(label(project(mid(zone.x_cm), mid(zone.y_cm), zone.z_cm[1]), name, `zone-name ${grade}`));
       }
       if (layers.fixtures) {

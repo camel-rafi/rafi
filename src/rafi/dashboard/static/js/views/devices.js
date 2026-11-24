@@ -12,7 +12,7 @@
 
   const REFRESH_MS = 10000;
   const MESSAGE_LIMIT = 100;
-  const KIND = { radar: "레이더", rf: "RF" };
+  const KIND = { radar: "행동 감지 센서", rf: "전파 감지 센서" };
   const TYPES = ["radar.detection", "radar.status", "radar.occupancy", "rf.window", "rf.status"];
 
   function mount(root) {

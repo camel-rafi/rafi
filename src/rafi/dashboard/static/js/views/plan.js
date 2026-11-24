@@ -5,11 +5,11 @@
 (function (RaFi) {
   "use strict";
 
-  const { element, svgElement, gradeText, highestGrade, GRADE } = RaFi.dom;
+  const { element, svgElement, gradeText, gradeCode, highestGrade, GRADE } = RaFi.dom;
 
   // 위에서 보면 칸 대부분을 덮는 구역. 구역으로 그리지 않고, 경보가 있으면 칸 테두리로 강조한다
   const WIDE_ZONES = new Set(["high", "stall"]);
-  const KIND = { radar: "레이더", rf: "RF" };
+  const KIND = { radar: "행동 감지 센서", rf: "전파 감지 센서" };
 
   // 경보 목록 → 구역별 가장 높은 등급
   function gradesByRoi(alerts) {
@@ -44,8 +44,8 @@
     for (const [zoneId, zone] of Object.entries(room.zones)) {
       if (WIDE_ZONES.has(zoneId)) continue;
       const grade = grades.get(zoneId);
-      // 이름 앞에 등급 글립을 붙인다 (배지와 같은 기호를 쓴다)
-      const label = grade ? `${GRADE[grade].glyph} ${zone.name}` : null;
+      // 이름 앞에 등급 코드를 붙인다 (배지의 코드 상자와 같은 글자)
+      const label = grade ? `${GRADE[grade].code} ${zone.name}` : null;
       const node = drawArea(svg, zone, `zone ${grade || ""}`, label, "zone-label");
       if (node) labels.push({ node, zone });
     }
@@ -195,7 +195,7 @@
     const box = element("div", "plan-legend");
     for (const grade of Object.keys(GRADE)) {
       const row = element("span", "plan-legend-item");
-      row.append(swatch(grade), element("span", "", `${GRADE[grade].glyph} ${GRADE[grade].action}`));
+      row.append(swatch(grade), gradeCode(grade), element("span", "", GRADE[grade].action));
       box.append(row);
     }
     const idle = element("span", "plan-legend-item");

@@ -11,7 +11,8 @@
 //   js/notify.js   탭 제목의 미확인 수, 새 L2 경보 소리
 //   js/api.js      서버 조회·확인 처리·WebSocket
 //   js/store.js    상태 보관과 변경 알림
-//   js/views/*.js  화면 (home 개요, alerts 경보 목록, detail 경보 상세, space 공간 보기, devices 장비·수신 기록)
+//   js/views/*.js  화면 (home 개요, alerts 경보 목록, detail 경보 상세, space 공간 보기, devices 장비·수신 기록,
+//                  settings 설정)
 //                  과 그리기 부품 (plan 평면도, room3d 칸 3D)
 //   js/router.js   해시 주소 → 화면
 //
@@ -23,12 +24,12 @@
   "use strict";
 
   const { api, store, router, views, notify } = RaFi;
-  const { element, link, hhmm, clock, dateTime, refreshRelative } = RaFi.dom;
+  const { element, link, hhmm, clock, refreshRelative } = RaFi.dom;
 
   const DEVICE_POLL_MS = 10000;
   const TICK_MS = 30000; // "3분 전" 같은 표시와 개요의 "지금" 위치를 옮기는 간격
   const ONGOING_CHECK_MS = 1000; // 진행 중이던 사건이 끝났는지 확인하는 간격 (바뀔 때만 다시 그린다)
-  const KIND = { radar: "레이더", rf: "RF" };
+  const KIND = { radar: "행동 감지 센서", rf: "전파 감지 센서" };
 
   function handleMessage(message) {
     if (message.type === "alert.created" || message.type === "alert.updated") {
@@ -39,6 +40,8 @@
       store.putDevice(message.payload);
     } else if (message.type === "room.occupancy") {
       store.putOccupancy(message.payload);
+    } else if (message.type === "cleaning.updated") {
+      store.putCleaning(message.payload);
     }
   }
 
@@ -62,8 +65,8 @@
       document.body.classList.toggle("offline", offline);
       const banner = document.getElementById("connection");
       banner.textContent = offline
-        ? `서버 연결이 끊겼습니다 · ${clock(state.disconnectedAt)} 기준 화면입니다 · 다시 연결하는 중… (그동안의 새 경보는 보이지 않고 확인 처리도 할 수 없습니다)`
-        : "서버 연결이 끊겼습니다. 다시 연결하는 중…";
+        ? `서버 연결 끊김 · ${hhmm(clock(state.disconnectedAt))} 기준 화면 · 다시 연결하는 중…`
+        : "서버 연결 끊김 · 다시 연결하는 중…";
       banner.hidden = state.connected;
     }
 
@@ -71,9 +74,16 @@
 
     if (change.kind === "all" && state.room) {
       document.getElementById("room-name").textContent = `화장실 ${state.room.name}`;
-      const windows = state.room.cleaning_windows.map((w) => `${hhmm(w.start)}~${hhmm(w.end)}`);
-      document.getElementById("cleaning").textContent =
-        windows.length ? `청소 일정 ${windows.join(" · ")}` : "청소 일정 없음";
+    }
+
+    // 청소 칩은 지금이 청소 시간대일 때만 보인다. 일정 전체는 설정 화면에서 본다
+    if (["all", "cleaning", "tick"].includes(change.kind) && state.room) {
+      const chip = document.getElementById("cleaning");
+      const now = clock(new Date().toISOString());
+      // 끝 시각은 포함하지 않는다. 자정을 넘는 시간대는 설정에서 둘로 나눠 저장된다
+      const current = state.room.cleaning_windows.find((w) => w.start <= now && now < w.end);
+      chip.hidden = !current;
+      if (current) chip.textContent = `청소 중 ~${hhmm(current.end)}`;
     }
 
     if ((change.kind === "all" || change.kind === "devices") && state.room) {
@@ -113,7 +123,14 @@
     chip.querySelector(".occupancy-mark").setAttribute("aria-hidden", "true");
   }
 
-  // 장비가 끊기면 무엇을 판단하지 못하는지 알린다 (융합 규칙: L2는 레이더와 RF가 모두 있어야 한다)
+  // 장비가 끊기면 무엇을 판단하지 못하는지 한 줄로 알린다 (융합 규칙: L2는 레이더와 RF가 모두 있어야 한다).
+  // 장비 ID·끊긴 이유·마지막 수신 시각은 장비 화면에서 본다
+  const DOWN_TEXT = {
+    radar: "행동 감지 센서가 끊겨 위치를 알 수 없습니다.",
+    rf: "전파 감지 센서가 끊겨 카메라 여부를 알 수 없습니다.",
+    both: "센서가 모두 끊겨 감지가 멈췄습니다.",
+  };
+
   function renderDeviceWarning() {
     const { state } = store;
     const box = document.getElementById("device-warning");
@@ -122,20 +139,14 @@
       box.hidden = true;
       return;
     }
-    const lines = [];
+    const down = new Set();
     for (const deviceId of Object.keys(state.room.devices)) {
       const device = state.devices.get(deviceId);
-      if (!device || device.online) continue;
-      const seen = device.last_seen ? `마지막 수신 ${dateTime(device.last_seen)}` : "수신 기록 없음";
-      const why = `${device.error || "응답 없음"}, ${seen}`;
-      if (device.kind === "radar") {
-        lines.push(`레이더(${deviceId})가 끊겨 위치 판단이 멈췄습니다 (${why}). 지금은 RF만 판단하므로 경보가 떠도 위치 없이 L3로만 뜹니다.`);
-      } else {
-        lines.push(`RF(${deviceId})가 끊겨 카메라 전송 판단이 멈췄습니다 (${why}). 레이더 경보는 L1까지만 뜹니다.`);
-      }
+      if (device && !device.online) down.add(device.kind === "radar" ? "radar" : "rf");
     }
-    box.replaceChildren(...lines.map((text) => element("p", "", text)), link("#/devices", "", "장비 상태 보기 →"));
-    box.hidden = lines.length === 0;
+    const key = down.size === 2 ? "both" : [...down][0];
+    box.hidden = !key;
+    if (key) box.replaceChildren(element("span", "", DOWN_TEXT[key]), link("#/devices", "", "장비 상태 보기 →"));
   }
 
   function setActiveNav(routeName) {
@@ -155,6 +166,7 @@
       { name: "alerts", pattern: /^#\/alerts\/(\d+)\/?$/, view: views.detail },
       { name: "space", pattern: /^#\/space(?:\/([\w-]+))?\/?$/, view: views.space },
       { name: "devices", pattern: /^#\/devices\/?$/, view: views.devices },
+      { name: "settings", pattern: /^#\/settings\/?$/, view: views.settings },
     ],
     setActiveNav,
   );

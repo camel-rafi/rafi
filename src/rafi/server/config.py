@@ -1,13 +1,13 @@
 """서버 설정 파일 로드."""
 
-from datetime import datetime, time
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Self
+from typing import Self
 
 import yaml
-from pydantic import Field, PositiveFloat, PositiveInt, field_validator, model_validator
+from pydantic import Field, PositiveFloat, PositiveInt, model_validator
 
-from rafi.common.messages import Model, Source
+from rafi.common.messages import CleaningWindow, CleaningWindows, Model, Source
 
 # 칸 좌표의 원점은 뒷벽·좌측 칸막이·바닥이 만나는 모서리다.
 # x: 좌측 칸막이 → 우측 칸막이, y: 뒷벽 → 문, z: 바닥 → 천장 (단위 cm)
@@ -73,25 +73,6 @@ class DeviceConfig(Model):
     position_cm: Point | None = None  # 평면도 표시용. 모르면 생략한다
 
 
-class CleaningWindow(Model):
-    start: time
-    end: time
-
-    @field_validator("start", "end", mode="before")
-    @classmethod
-    def require_text(cls, value: Any) -> Any:
-        # YAML은 따옴표 없는 10:00을 숫자 600으로 읽어 엉뚱한 시각이 된다
-        if not isinstance(value, str):
-            raise ValueError('시각은 "10:00"처럼 따옴표로 감싸야 합니다')
-        return value
-
-    @model_validator(mode="after")
-    def check_order(self) -> Self:
-        if self.end <= self.start:
-            raise ValueError("end는 start보다 늦어야 합니다")
-        return self
-
-
 class RoomView(RoomConfig):
     """대시보드용. 칸 설정에 그 칸의 장비와 청소 시간대를 더한다."""
 
@@ -104,7 +85,8 @@ class Config(Model):
     devices: dict[str, DeviceConfig]
     device_timeout_sec: PositiveInt  # 상태 메시지가 이 시간 동안 없으면 끊김으로 본다
     fusion_window_sec: PositiveInt  # 사건 구간 간격이 이 이하면 같은 사건으로 묶는다
-    cleaning_windows: list[CleaningWindow]
+    # 설정 파일 값. 관리자가 대시보드에서 바꾸면 서버가 실행 중에 이 값을 바꿔 끼운다 (server/cleaning.py)
+    cleaning_windows: CleaningWindows
 
     @model_validator(mode="after")
     def check_device_rooms(self) -> Self:

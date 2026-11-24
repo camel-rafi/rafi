@@ -39,6 +39,7 @@ ASSETS = [
     "/js/views/room3d.js",
     "/js/views/space.js",
     "/js/views/devices.js",
+    "/js/views/settings.js",
     "/demo/pose/index.json",
     "/demo/pose/sample-20261116.json",
 ]

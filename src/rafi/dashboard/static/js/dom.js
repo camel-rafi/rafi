@@ -10,15 +10,16 @@
   // 등급은 서버가 보낸 "L1"·"L2"·"L3" 값 그대로 쓰고, 보이는 문구만 여기서 정한다.
   //   action  관리자가 할 일. 화면에서 가장 먼저 읽혀야 하는 말이다.
   //   source  그 판단의 근거가 된 장비. 등급 차이가 결국 이것이다.
-  //   glyph   색과 별개의 두 번째 단서 (흑백·적록색약에서도 구분되도록)
-  //   code    기록·보고용 코드. 화면에서는 보조로만 보인다.
+  //   code    등급 표시 상자(gradeCode)에 적는 코드. 색과 별개의 두 번째 단서다 (흑백·색약에서도 구분되도록)
   // L1·L2·L3라는 숫자는 심각도 순서와 거꾸로여서(L2 > L1 > L3) 주 문구로 쓰지 않는다.
+  // 상자는 표시일 뿐이고, 읽히는 말은 늘 행동 문구(action)나 설명 문장(plain)이다.
   const GRADE = {
-    L2: { code: "L2", glyph: "▲", action: "지금 확인", source: "레이더+RF", order: 0 },
-    L1: { code: "L1", glyph: "◆", action: "확인 필요", source: "레이더만", order: 1 },
-    L3: { code: "L3", glyph: "●", action: "참고", source: "RF만", order: 2 },
+    // plain: 이 시스템을 모르는 관리자도 읽히는 문장 (개요의 등급 카드)
+    L2: { code: "L2", action: "지금 확인", source: "행동+전파 감지", order: 0, plain: "수상한 행동과 카메라 전파가 함께 감지되었습니다." },
+    L1: { code: "L1", action: "확인 필요", source: "행동 감지만", order: 1, plain: "수상한 행동이 감지되었습니다." },
+    L3: { code: "L3", action: "참고", source: "전파 감지만", order: 2, plain: "카메라 전파가 감지되었습니다." },
   };
-  const SOURCE = { radar: "레이더", rf: "RF" };
+  const SOURCE = { radar: "수상한 행동", rf: "카메라 전파" };
 
   function element(tag, className, content) {
     const node = document.createElement(tag);
@@ -137,19 +138,21 @@
   }
 
   // 제목·aria-label·SVG 텍스트처럼 글자만 필요한 곳에서 쓰는 문구
-  // options.source: 근거 장비까지 붙인다 ("지금 확인 · 레이더+RF")
+  // options.source: 근거까지 붙인다 ("지금 확인 · 행동+전파 감지")
   function gradeText(grade, options = {}) {
     const { action, source } = GRADE[grade];
     return options.source ? `${action} · ${source}` : action;
   }
 
-  // 배지: 글립 + 행동 문구 + 코드. 글립은 aria-hidden으로 두어
-  // 읽어 주는 기기에는 "▲"가 아니라 문구만 전달된다
+  // 등급 코드가 적힌 작은 상자 ("L2"). 배지·등급 카드 앞에 붙는다
+  function gradeCode(grade) {
+    return element("span", "grade-code", GRADE[grade].code);
+  }
+
+  // 배지: 코드 상자 + 행동 문구
   function gradeBadge(grade, options = {}) {
     const box = element("span", `badge ${grade}`);
-    const glyph = element("span", "glyph", GRADE[grade].glyph);
-    glyph.setAttribute("aria-hidden", "true");
-    box.append(glyph, gradeText(grade, options), element("span", "code", GRADE[grade].code));
+    box.append(gradeCode(grade), gradeText(grade, options));
     return box;
   }
 
@@ -191,7 +194,7 @@
     }
     groups.sort((a, b) => new Date(a.start) - new Date(b.start)); // 시작 순서 (같으면 받은 순서)
     const radar = groups.filter((g) => g.source === "radar");
-    if (radar.length > 1) radar.forEach((g, i) => (g.label = `레이더 사건 ${i + 1}`));
+    if (radar.length > 1) radar.forEach((g, i) => (g.label = `수상한 행동 ${i + 1}`));
     return groups;
   }
 
@@ -393,6 +396,7 @@
     byRecentUpdate,
     gradeText,
     gradeBadge,
+    gradeCode,
     groupEvidence,
     duration,
     eventSpan,

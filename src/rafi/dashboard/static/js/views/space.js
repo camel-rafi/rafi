@@ -13,7 +13,7 @@
     ["oblique", "비스듬히"],
     ["top", "위에서"],
     ["door", "문에서"],
-    ["radar", "레이더 쪽에서"],
+    ["radar", "센서 쪽에서"],
   ];
 
   function mount(root, [initialRoi]) {

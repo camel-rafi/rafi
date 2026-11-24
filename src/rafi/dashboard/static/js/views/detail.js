@@ -128,7 +128,7 @@
       drawLater = () =>
         plan.drawPlan(svg, state.room, alert.roi ? new Map([[alert.roi, alert.grade]]) : new Map());
       if (alert.roi) planPanel.append(plan.legend());
-      if (!alert.roi) planPanel.append(element("p", "muted small", "RF만으로 판단한 경보라 위치를 모릅니다."));
+      if (!alert.roi) planPanel.append(element("p", "muted small", "카메라 전파만 감지되어 위치를 알 수 없습니다."));
     }
 
     const layout = element("div", "layout");
@@ -188,7 +188,7 @@
     panel.append(
       rows,
       axisRow,
-      element("p", "muted small", "주황은 레이더 사건(눈금은 2초 갱신이 온 시각), 파랑은 RF 판단입니다. 막대에 마우스를 올리면 구간이 보입니다."),
+      element("p", "muted small", "주황은 수상한 행동이 감지된 구간(눈금은 2초마다 새로 감지한 시각), 파랑은 카메라 전파가 감지된 구간입니다. 막대에 마우스를 올리면 구간이 보입니다."),
     );
     return panel;
   }

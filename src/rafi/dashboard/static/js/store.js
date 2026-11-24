@@ -7,6 +7,7 @@
 //   { kind: "ack", id }        확인 처리 중·실패 표시가 바뀜
 //   { kind: "devices" }        장비 상태가 바뀜
 //   { kind: "occupancy" }      칸 사용 여부가 바뀜 (머리글만 쓴다)
+//   { kind: "cleaning" }       청소 시간대가 바뀜 (관리자가 설정 화면에서 바꿈)
 //   { kind: "connection" }     서버 연결 여부가 바뀜
 //   { kind: "tick" }           시간이 흘렀음 (30초마다, 시각에 따라 달라지는 표시용)
 //   { kind: "ongoing" }        진행 중인 경보가 바뀜 (사건이 끝났거나 새로 이어짐)
@@ -104,6 +105,13 @@
     notify({ kind: "devices" });
   }
 
+  // 서버의 cleaning.updated 또는 저장 응답. 칸 정보의 청소 시간대도 같이 바꾼다
+  function putCleaning(schedule) {
+    state.cleaning = schedule;
+    if (state.room) state.room = { ...state.room, cleaning_windows: schedule.windows };
+    notify({ kind: "cleaning" });
+  }
+
   function putOccupancy(occupancy) {
     state.occupancy.set(occupancy.room, occupancy);
     notify({ kind: "occupancy" });
@@ -165,6 +173,7 @@
     putDevice,
     putOccupancy,
     roomOccupied,
+    putCleaning,
     setDevices,
     setConnected,
     tick,

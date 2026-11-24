@@ -20,6 +20,9 @@ from rafi.common.messages import (
     Alert,
     AlertStatus,
     AlertUpdatedMessage,
+    CleaningSchedule,
+    CleaningUpdate,
+    CleaningUpdatedMessage,
     Detection,
     DeviceStatus,
     DeviceStatusMessage,
@@ -34,7 +37,9 @@ from rafi.common.messages import (
 )
 from rafi.rf.judge import RfJudge
 from rafi.server.alerts import record_detection
+from rafi.server.cleaning import CleaningSettings
 from rafi.server.config import RoomView, load_config
+from rafi.server.demo import DemoRun, DemoRunner, DemoState, DemoToggle, default_sender
 from rafi.server.devices import DeviceTracker
 from rafi.server.live import LiveHub, server_envelope
 from rafi.server.occupancy import OccupancyTracker
@@ -49,10 +54,13 @@ DEVICE_CHECK_SEC = 1
 def create_app(
     config_path: str | Path = DEFAULT_CONFIG_PATH,
     db_path: str | Path = DEFAULT_DB_PATH,
+    demo: DemoRunner | None = None,
 ) -> FastAPI:
     config = load_config(config_path)
+    demo = demo or DemoRunner(default_sender)
     devices = DeviceTracker(config.devices, timedelta(seconds=config.device_timeout_sec))
     occupancy = OccupancyTracker(list(config.rooms))
+    cleaning = CleaningSettings(config)
     rf_judge = RfJudge()
     hub = LiveHub()
 
@@ -85,6 +93,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.storage = Storage(db_path)
+        cleaning.load(app.state.storage)
         watcher = asyncio.create_task(watch_devices())
         yield
         watcher.cancel()
@@ -152,6 +161,49 @@ def create_app(
     @app.get("/api/v1/occupancy")
     async def list_occupancy() -> list[RoomOccupancy]:
         return occupancy.statuses(now=datetime.now().astimezone())
+
+    @app.get("/api/v1/cleaning-windows")
+    async def get_cleaning_windows() -> CleaningSchedule:
+        return cleaning.schedule()
+
+    @app.put("/api/v1/cleaning-windows")
+    async def put_cleaning_windows(update: CleaningUpdate, request: Request) -> CleaningSchedule:
+        storage = request.app.state.storage
+        now = datetime.now().astimezone()
+        with storage.transaction():
+            schedule = cleaning.update(storage, update.windows, now)
+        hub.broadcast(
+            CleaningUpdatedMessage(type="cleaning.updated", payload=schedule, **server_envelope(now))
+        )
+        return schedule
+
+    @app.delete("/api/v1/cleaning-windows")
+    async def reset_cleaning_windows(request: Request) -> CleaningSchedule:
+        storage = request.app.state.storage
+        now = datetime.now().astimezone()
+        with storage.transaction():
+            schedule = cleaning.reset(storage)
+        hub.broadcast(
+            CleaningUpdatedMessage(type="cleaning.updated", payload=schedule, **server_envelope(now))
+        )
+        return schedule
+
+    @app.get("/api/v1/demo")
+    async def get_demo() -> DemoState:
+        return demo.state()
+
+    @app.put("/api/v1/demo")
+    async def put_demo(toggle: DemoToggle) -> DemoState:
+        demo.enabled = toggle.enabled
+        return demo.state()
+
+    @app.post("/api/v1/demo/run")
+    async def run_demo(run: DemoRun) -> DemoState:
+        if not demo.enabled:
+            raise HTTPException(status_code=403, detail="시연 모드가 꺼져 있습니다")
+        if not demo.start(run.kind):
+            raise HTTPException(status_code=409, detail="다른 시연 신호를 보내는 중입니다")
+        return demo.state()
 
     @app.get("/api/v1/rooms")
     async def list_rooms() -> dict[str, RoomView]:

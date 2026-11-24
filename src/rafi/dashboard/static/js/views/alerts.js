@@ -134,7 +134,7 @@
       roiOptionsFor = room;
       const options = [["", "모든 구역"]];
       for (const [roi, zone] of Object.entries(room.zones)) options.push([roi, zone.name]);
-      options.push([NO_ROI, "위치 미상 (RF만)"]);
+      options.push([NO_ROI, "위치 모름 (카메라 전파만 감지)"]);
       roiSelect.replaceChildren(
         ...options.map(([value, text]) => {
           const option = element("option", "", text);
@@ -341,5 +341,13 @@
   }
 
   RaFi.views = RaFi.views || {};
-  RaFi.views.alerts = { mount };
+  // 개요의 등급 카드에서 온다: 그 등급의 미확인 경보만 보이게 조건을 걸고 목록으로 간다
+  function showUnacked(grade) {
+    resetFilters();
+    filters.period = "all";
+    filters.status = "unacked";
+    filters.grades = new Set([grade]);
+  }
+
+  RaFi.views.alerts = { mount, showUnacked };
 })((window.RaFi = window.RaFi || {}));

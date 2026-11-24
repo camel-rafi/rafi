@@ -83,7 +83,7 @@ def test_demo_keeps_scenarios_separate(client):
     for scenario in demo_sequence():
         simulator.run(scenario)
 
-    assert [grade for grade, _ in alerts(client)] == ["L1", "L3", "L2", "L2", "L2", "L2"]
+    assert [grade for grade, _ in alerts(client)] == ["L1", "L3", "L2", "L2", "L2", "L2", "L1"]
 
 
 # ---------- 전송 규칙 ----------

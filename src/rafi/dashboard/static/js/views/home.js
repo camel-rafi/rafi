@@ -1,21 +1,30 @@
-// 0 · 개요: 지금 해야 할 조치가 맨 위, 숫자와 추이는 그 아래
+// 0 · 개요: 맨 위는 등급별 미확인 건수 카드, 그 아래 지금 해야 할 조치, 경보 위치 평면도
 //
-// 집계(미확인 3건, 오늘 7건)는 보고용 틀이고, 당직자에게 필요한 건 조치용 틀이다.
-// 그래서 맨 위는 "어디를, 왜, 얼마나 됐나 + 확인 처리" 한 묶음이고 숫자는 레인 아래로 내렸다.
+// 등급 카드는 이 시스템을 모르는 관리자도 한눈에 읽도록 행동 문구와 쉬운 문장을 쓴다.
+// 급한 순서(지금 확인 → 확인 필요 → 참고)로 놓고, 미확인이 있는 카드는 모두 등급 색으로 불이 들어온다.
+// 누르면 그 등급의 미확인 경보만 걸러 경보 목록으로 간다.
+//
+// 개요는 당직자가 "지금 무엇을 해야 하나"만 읽는 화면이다. 집계(오늘 건수, 평균 확인 소요)와
+// 하루 시간 막대는 판단에 쓰이지 않아 두지 않는다. 점수 같은 판단 근거는 경보 목록·상세에서 본다.
 // 레이더 사건이 끝나도 미확인이면 레인에 남는다 (진행 중일 때만 띄우면 4분 전 L2가 사라진다).
 
 (function (RaFi) {
   "use strict";
 
-  const { element, link, clock, isToday, where, gradeBadge, gradeText, evidenceSummary,
-          ackControls, syncList, timeLabel, ongoingTag, duration, byPriority } = RaFi.dom;
+  const { element, link, where, gradeBadge, gradeCode, ackControls, syncList, timeLabel, ongoingTag, byPriority, GRADE } = RaFi.dom;
   const { store, plan } = RaFi;
-
-  const DAY_MINUTES = 24 * 60;
 
   function mount(root) {
     // 청소 시간대 경보는 오탐이 많아 기본으로 접어 둔다. 펼친 상태는 이 화면이 기억한다
     let showCleaning = false;
+
+    // ---------- 등급 카드 ----------
+    const cardsSection = element("section", "grade-cards");
+    cardsSection.setAttribute("aria-label", "등급별 미확인 경보");
+    const ORDER = Object.keys(GRADE).sort((a, b) => GRADE[a].order - GRADE[b].order);
+    const cards = new Map(ORDER.map((grade) => [grade, gradeCard(grade)]));
+    const lastCounts = new Map();
+    cardsSection.append(...[...cards.values()].map((c) => c.node));
 
     // ---------- 조치 레인 ----------
     const lane = element("section", "lane");
@@ -37,44 +46,32 @@
     });
     fold.append(foldText, foldButton);
 
-    const stats = element("div", "stats");
-    const unackedValue = statCell(stats, "미확인");
-    const todayValue = statCell(stats, "오늘 경보");
-    const lastSeenValue = statCell(stats, "마지막 수신");
-    const ackTimeValue = statCell(stats, "평균 확인 소요");
+    lane.append(laneHead, acts, clear, fold);
 
-    lane.append(laneHead, acts, clear, fold, stats);
-
-    // ---------- 오늘 시간 막대 ----------
-    const dayPanel = element("section", "panel");
-    const dayHead = element("div", "panel-head");
-    const dayTotals = element("p", "muted small-text");
-    dayHead.append(element("h2", "", "오늘"), dayTotals);
-    const dayBar = element("div", "day-bar");
-    const dayAxis = element("div", "day-axis");
-    for (const hour of ["00", "06", "12", "18", "24"]) dayAxis.append(element("span", "", hour));
-    dayPanel.append(
-      dayHead,
-      dayBar,
-      dayAxis,
-      element("p", "muted small", "꽉 찬 점은 미확인, 빈 점은 확인된 경보입니다. 동그라미는 레이더+RF, 사각형은 레이더만, 마름모는 RF만입니다. 회색 띠는 청소 시간대입니다."),
-    );
-
-    // ---------- 평면도 ----------
-    const planPanel = element("section", "panel");
+    // ---------- 경보 위치 평면도 ----------
+    // 위치가 있는 미확인 경보가 있을 때만 보인다. 조용할 때의 빈 평면도는 판단에 쓰이지 않는다
+    const planPanel = element("section", "panel home-plan");
     const planHead = element("div", "panel-head");
-    planHead.append(element("h2", "", "평면도"), link("#/space", "more", "3D로 보기 →"));
-    const svg = plan.createSvg("칸 평면도");
-    planPanel.append(
-      planHead,
-      svg,
-      plan.legend(),
-      element("p", "muted small", "위에서 본 모습 · 위쪽이 뒷벽, 아래쪽이 출입문"),
-    );
+    planHead.append(element("h2", "", "경보 위치"), link("#/space", "more", "3D로 보기 →"));
+    const svg = plan.createSvg("경보 위치 평면도");
+    planPanel.append(planHead, svg, plan.legend());
 
-    const layout = element("div", "layout");
-    layout.append(dayPanel, planPanel);
-    root.append(lane, layout);
+    root.append(cardsSection, lane, planPanel);
+
+    function drawCards() {
+      const { state } = store;
+      const unacked = store.unackedAlerts();
+      for (const grade of ORDER) {
+        const list = unacked.filter((a) => a.grade === grade);
+        const cleaning = list.filter((a) => a.in_cleaning_window).length;
+        const card = cards.get(grade);
+        card.set(state.loaded ? list.length : null, cleaning);
+        // 새로 늘어나면 잠깐 눈에 띄게 한다 (처음 불러올 때는 하지 않는다)
+        const before = lastCounts.get(grade);
+        if (state.loaded && before !== undefined && list.length > before) card.flash();
+        if (state.loaded) lastCounts.set(grade, list.length);
+      }
+    }
 
     function drawLane() {
       const { state } = store;
@@ -105,93 +102,74 @@
       }
     }
 
-    function drawStats() {
+    function drawPlan() {
       const { state } = store;
-      if (!state.loaded) return;
-      const today = [...state.alerts.values()].filter((a) => isToday(a.started_at));
-      const cleaning = today.filter((a) => a.in_cleaning_window).length;
-      const acked = today.filter((a) => a.status !== "unacked" && a.acked_at);
-
-      unackedValue.textContent = String(store.unackedAlerts().length);
-      todayValue.replaceChildren(
-        document.createTextNode(String(today.length)),
-        element("small", "", cleaning ? ` · 청소 ${cleaning}` : ` · 확인 ${acked.length}`),
-      );
-      // 경보가 뜨고 사람이 확인 처리를 누르기까지 걸린 평균 시간
-      ackTimeValue.textContent = acked.length
-        ? duration(acked.reduce((sum, a) => sum + (new Date(a.acked_at) - new Date(a.started_at)), 0) / acked.length)
-        : "-";
-    }
-
-    function drawDay() {
-      const { state } = store;
-      const today = [...state.alerts.values()].filter((a) => isToday(a.started_at));
-      const unacked = today.filter((a) => a.status === "unacked").length;
-      const cleaning = today.filter((a) => a.in_cleaning_window).length;
-      dayTotals.textContent = state.loaded
-        ? `경보 ${today.length} · 확인 ${today.length - unacked} · 미확인 ${unacked}` + (cleaning ? ` · 청소 시간대 ${cleaning}` : "")
-        : "";
-
-      dayBar.replaceChildren(element("div", "day-track"));
-      for (const cleaningWindow of state.room ? state.room.cleaning_windows : []) {
-        const band = element("div", "day-cleaning");
-        const start = minutesOf(cleaningWindow.start);
-        band.style.left = percent(start);
-        band.style.width = percent(minutesOf(cleaningWindow.end) - start);
-        band.title = `청소 ${cleaningWindow.start.slice(0, 5)}~${cleaningWindow.end.slice(0, 5)}`;
-        dayBar.append(band);
-      }
-      // 미확인을 나중에 그려 겹칠 때 위에 오게 한다
-      const ordered = [...today].sort((a, b) => (a.status === b.status ? 0 : a.status === "unacked" ? 1 : -1));
-      for (const alert of ordered) {
-        const label = `${gradeText(alert.grade)} · ${where(alert, state.room)} · ${clock(alert.started_at)}`;
-        const dot = link(`#/alerts/${alert.alert_id}`, `day-dot ${alert.grade} ${alert.status}`);
-        dot.style.left = percent(minutesOfDate(new Date(alert.started_at)));
-        dot.title = label;
-        dot.setAttribute("aria-label", label);
-        dayBar.append(dot);
-      }
-      const now = element("div", "day-now");
-      now.style.left = percent(minutesOfDate(new Date()));
-      now.title = "지금";
-      dayBar.append(now);
+      const grades = plan.gradesByRoi(store.unackedAlerts());
+      planPanel.hidden = !state.room || grades.size === 0;
+      // 보이게 한 뒤에 그린다. 숨긴 요소는 getBBox()가 0이라 구역 이름 위치 보정이 건너뛰어진다
+      if (!planPanel.hidden) plan.drawPlan(svg, state.room, grades);
     }
 
     function update(change) {
-      const { state } = store;
-
-      if (change.kind === "all" || change.kind === "devices") {
-        const seen = [...state.devices.values()].map((d) => d.last_seen).filter(Boolean).sort();
-        lastSeenValue.textContent = seen.length ? clock(seen.at(-1)) : "-";
-      }
-      if (change.kind === "tick") drawDay(); // "지금" 표시를 옮긴다
       if (change.kind === "ongoing") drawLane(); // 진행 중 표시만 바뀐다
       if (change.kind === "devices" || change.kind === "connection" || change.kind === "tick") return;
 
+      drawCards();
       drawLane();
-      drawStats();
-
-      // 확인 처리 중 표시만 바뀐 경우에는 평면도와 시간 막대를 다시 그리지 않는다
-      if (change.kind !== "ack") {
-        if (state.room) plan.drawPlan(svg, state.room, plan.gradesByRoi(store.unackedAlerts()));
-        drawDay();
-      }
+      // 확인 처리 중 표시만 바뀐 경우에는 평면도를 다시 그리지 않는다
+      if (change.kind !== "ack") drawPlan();
     }
 
     update({ kind: "all" });
     return { update };
   }
 
-  function statCell(parent, label) {
-    const cell = element("div", "stat");
-    const value = element("p", "stat-value", "-");
-    cell.append(element("p", "stat-label", label), value);
-    parent.append(cell);
-    return value;
+  // 등급 카드 하나. 미확인이 있으면 불이 들어오고(lit) 목록으로 가는 링크가 된다.
+  // 없으면 꺼진 상자로 남는다. 문장은 켜져도 꺼져도 같아서 불이 들어올 때 자리가 움직이지 않는다
+  function gradeCard(grade) {
+    const info = GRADE[grade];
+    const node = link("#/alerts", `grade-card ${grade}`);
+    const head = element("span", "grade-card-head");
+    head.append(gradeCode(grade), element("span", "grade-card-action", info.action));
+    const count = element("span", "grade-card-count", "-");
+    const plain = element("span", "grade-card-plain", info.plain);
+    const note = element("span", "grade-card-note");
+    node.append(head, count, plain, note);
+    node.addEventListener("click", (event) => {
+      if (!node.classList.contains("lit")) {
+        event.preventDefault();
+        return;
+      }
+      RaFi.views.alerts.showUnacked(grade);
+    });
+
+    function set(total, cleaning) {
+      const empty = !total;
+      node.classList.toggle("lit", !empty);
+      count.textContent = total === null ? "-" : empty ? "없음" : `${total}건`;
+      note.textContent = cleaning ? `청소 시간대 ${cleaning}건 포함` : "";
+      note.hidden = !cleaning;
+      if (empty) {
+        node.removeAttribute("href");
+        node.setAttribute("aria-label", `${info.action}: 미확인 경보 없음`);
+      } else {
+        node.href = "#/alerts";
+        node.setAttribute("aria-label", `${info.action} ${total}건: ${info.plain} 미확인 경보 목록 보기`);
+      }
+    }
+
+    function flash() {
+      node.classList.remove("arrived");
+      void node.offsetWidth; // 애니메이션을 처음부터 다시 시작한다
+      node.classList.add("arrived");
+    }
+    node.addEventListener("animationend", () => node.classList.remove("arrived"));
+
+    return { node, set, flash };
   }
 
-  // 조치 한 건: 등급 → 어디 → 왜 → 얼마나 됐나 → 확인 처리.
-  // 읽는 순서가 곧 판단 순서가 되도록 세로로 쌓는다
+  // 조치 한 건: 등급 → 어디 → 얼마나 됐나 → 확인 처리.
+  // 읽는 순서가 곧 판단 순서가 되도록 놓는다. 점수 같은 근거는 경보 상세에서 본다
   function actItem(alert) {
     const { state } = store;
     const item = element("li", `act ${alert.grade}`);
@@ -201,27 +179,13 @@
     tags.append(gradeBadge(alert.grade, { source: true }));
     if (store.isOngoing(alert.alert_id)) tags.append(ongoingTag(alert));
     if (alert.in_cleaning_window) tags.append(element("span", "tag", "청소 시간대"));
-    main.append(tags, link(`#/alerts/${alert.alert_id}`, "act-where", where(alert, state.room)), evidenceSummary(alert));
+    main.append(tags, link(`#/alerts/${alert.alert_id}`, "act-where", where(alert, state.room)));
 
     const side = element("div", "act-side");
     side.append(timeLabel(alert.started_at, "elapsed"), ackControls(alert, state.acking.get(alert.alert_id), store.ack));
 
     item.append(main, side);
     return item;
-  }
-
-  // "10:00:00" → 600
-  function minutesOf(time) {
-    const [hours, minutes] = time.split(":").map(Number);
-    return hours * 60 + minutes;
-  }
-
-  function minutesOfDate(date) {
-    return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
-  }
-
-  function percent(minutes) {
-    return `${((minutes / DAY_MINUTES) * 100).toFixed(3)}%`;
   }
 
   RaFi.views = RaFi.views || {};

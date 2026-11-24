@@ -229,6 +229,7 @@ def write_config(tmp_path: Path, cleaning: str) -> Path:
     [
         "[{start: 10:00, end: 10:30}]",  # 따옴표가 없으면 숫자로 읽힌다
         '[{start: "10:30", end: "10:00"}]',
+        '[{start: "10:00", end: "10:30"}, {start: "10:15", end: "10:45"}]',  # 겹침
     ],
 )
 def test_invalid_cleaning_window_is_rejected(tmp_path, cleaning):

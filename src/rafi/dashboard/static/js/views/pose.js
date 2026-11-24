@@ -20,11 +20,11 @@
   const SOURCE_TEXT = {
     camera_reference: {
       tag: "시연 자료",
-      note: "카메라 영상에서 추정한 참조 자세입니다(사람 모양만). 운영에서는 레이더로 추정한 자세가 이 자리에 들어가며, 영상과 레이더 점은 보여 주지 않습니다.",
+      note: "카메라 영상에서 추정한 참조 자세입니다(사람 모양만). 운영에서는 행동 감지 센서로 추정한 자세가 이 자리에 들어가며, 영상과 센서 측정점은 보여 주지 않습니다.",
     },
     radar_estimate: {
       tag: "추정",
-      note: "레이더로 추정한 자세입니다. 영상이 아니며 실제 동작과 다를 수 있습니다.",
+      note: "행동 감지 센서로 추정한 자세입니다. 영상이 아니며 실제 동작과 다를 수 있습니다.",
     },
   };
 
@@ -116,7 +116,7 @@
 
     const info = element("dl", "pose-info");
     const clockValue = infoRow(info, "이 장면의 시각", "pose-clock");
-    const stateValue = infoRow(info, "레이더 판단");
+    const stateValue = infoRow(info, "행동 감지 판단");
     const reasonsLabel = element("dt", "", "이 시점까지의 판단 근거");
     const reasonsWhen = element("span", "pose-when");
     reasonsLabel.append(" ", reasonsWhen);
@@ -175,7 +175,7 @@
     const help = element(
       "p",
       "muted small",
-      "띠는 레이더 사건, 눈금은 2초 갱신입니다. 위의 시간 흐름 막대에도 지금 위치가 세로선으로 보입니다. 스페이스로 재생·일시정지, 막대에 초점을 두고 ←·→로 한 장면씩 넘깁니다.",
+      "띠는 수상한 행동이 감지된 구간, 눈금은 2초마다 새로 감지한 시각입니다. 위의 시간 흐름 막대에도 지금 위치가 세로선으로 보입니다. 스페이스로 재생·일시정지, 막대에 초점을 두고 ←·→로 한 장면씩 넘깁니다.",
     );
 
     node.append(head, element("p", "muted small-text pose-note", text.note), body, legend, controls, scrub, axis, help);
@@ -343,7 +343,7 @@
         .map((e) => ({ t: new Date(e.event_end).getTime() - base, reasons: e.reasons }))
         .sort((a, b) => a.t - b.t);
       const first = !event;
-      const label = group.label === "레이더" ? "레이더 사건" : group.label; // 사건이 하나면 번호가 없다
+      const label = group.label === "수상한 행동" ? "수상한 행동 감지" : group.label; // 사건이 하나면 번호가 없다
       event = { base, start: start - base, end: new Date(group.end).getTime() - base, updates, label };
 
       const before = Math.max(0, Math.round(event.start / 1000));

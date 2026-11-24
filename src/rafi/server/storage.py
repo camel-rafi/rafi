@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS detections (
     reasons     TEXT NOT NULL,
     event_id    TEXT
 );
+
+-- 대시보드에서 바꾼 설정 (예: 청소 시간대). 없으면 설정 파일 값을 쓴다
+CREATE TABLE IF NOT EXISTS settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 ALERT_SELECT = """
@@ -75,6 +82,25 @@ class Storage:
     def transaction(self) -> sqlite3.Connection:
         """`with storage.transaction():` 안의 변경을 모두 반영하거나, 오류 시 모두 취소한다."""
         return self._db
+
+    def get_setting(self, key: str) -> tuple[str, datetime] | None:
+        """저장된 설정 값(JSON 문자열)과 바꾼 시각. 없으면 None."""
+        row = self._db.execute(
+            "SELECT value, updated_at FROM settings WHERE key = ?", (key,)
+        ).fetchone()
+        return (row[0], datetime.fromisoformat(row[1])) if row else None
+
+    def set_setting(self, key: str, value: str, now: datetime) -> None:
+        self._db.execute(
+            """
+            INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, value, now.isoformat()),
+        )
+
+    def delete_setting(self, key: str) -> None:
+        self._db.execute("DELETE FROM settings WHERE key = ?", (key,))
 
     def save_message(self, message: SensorMessage, raw_json: str) -> bool:
         """원본 메시지를 저장한다. 이미 받은 message_id면 저장하지 않고 False를 돌려준다."""

@@ -31,6 +31,68 @@
     return getJson(`/messages?limit=${limit}`);
   }
 
+  // 응답 본문의 detail을 사람이 읽을 문장으로 (422 검사 실패 등)
+  async function failure(response, what) {
+    let reason = `${response.status}`;
+    try {
+      const body = await response.json();
+      if (Array.isArray(body.detail)) reason = body.detail.map((d) => d.msg.replace(/^Value error, /, "")).join(" · ");
+      else if (body.detail) reason = body.detail;
+    } catch {
+      // 본문이 JSON이 아니면 상태 코드만 보인다
+    }
+    const error = new Error(`${what}: ${reason}`);
+    error.reason = reason;
+    return error;
+  }
+
+  function getCleaning() {
+    return getJson("/cleaning-windows");
+  }
+
+  // windows: [{ start: "10:00", end: "10:30" }, ...]
+  async function putCleaning(windows) {
+    const response = await fetch(`${API}/cleaning-windows`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ windows }),
+    });
+    if (!response.ok) throw await failure(response, "청소 시간대 저장");
+    return response.json();
+  }
+
+  async function resetCleaning() {
+    const response = await fetch(`${API}/cleaning-windows`, { method: "DELETE" });
+    if (!response.ok) throw await failure(response, "청소 시간대 되돌리기");
+    return response.json();
+  }
+
+  // 시연 모드 { enabled, running }. 서버를 다시 켜면 꺼진다
+  function getDemo() {
+    return getJson("/demo");
+  }
+
+  async function putDemo(enabled) {
+    const response = await fetch(`${API}/demo`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!response.ok) throw await failure(response, "시연 모드 바꾸기");
+    return response.json();
+  }
+
+  // kind: "radar" | "rf" | "pose". 서버가 가짜 송신기를 돌려 실제 경보 흐름으로 보낸다
+  async function runDemo(kind) {
+    const response = await fetch(`${API}/demo/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind }),
+    });
+    if (!response.ok) throw await failure(response, "시연 신호 보내기");
+    return response.json();
+  }
+
   async function postAck(alertId) {
     const response = await fetch(`${API}/alerts/${alertId}/ack`, { method: "POST" });
     if (!response.ok) throw new Error(`ack ${alertId}: ${response.status}`);
@@ -49,5 +111,5 @@
     };
   }
 
-  RaFi.api = { getJson, loadSnapshot, getDevices, getMessages, postAck, connectLive };
+  RaFi.api = { getJson, loadSnapshot, getDevices, getMessages, postAck, getCleaning, putCleaning, resetCleaning, getDemo, putDemo, runDemo, connectLive };
 })((window.RaFi = window.RaFi || {}));
