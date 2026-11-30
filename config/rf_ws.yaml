@@ -1,0 +1,49 @@
+# RF 가중 점수표 (서버가 rf.links 링크마다 매기는 점수)
+#
+# 조정 방법
+#   1. 이 파일을 복사해 값을 바꾸고 version을 새 이름으로 바꾼다 (예: ws-v2-try1).
+#      version이 ws-v1인데 값이 다르면 서버가 시작하지 않는다. version은 판단의 method로 저장된다.
+#   2. 저장된 rf.links로 먼저 다시 채점해 본다:
+#        python scripts/rf_rescore.py --db data/rafi.db --ws config/rf_ws.yaml --ws config/rf_ws_try.yaml
+#   3. 서버에 적용: rafi.yaml의 rf_ws를 바꾸거나, RAFI_RF_WS=config/rf_ws_try.yaml로 실행한 뒤 재시작.
+#      지금 적용된 값은 GET /api/v1/rf/params로 확인한다.
+#
+# 아래 값은 ws-v1 (2026-11-24 확정, R1·R2 결과로 정함). 만점은 항목에서 계산한다: 3 + 2 + 0.5 = 5.5
+version: ws-v1
+
+# 관문: 하나라도 못 넘으면 0점
+gates:
+  min_rate: 20          # 송신량 (초당 보낸 패킷 수)
+  band_hz: [8, 32]      # 주기 피크가 이 범위 안 (양 끝 포함)
+  min_ratio: 1.5        # 방향 비 = rate ÷ max(rev_rate, rev_floor). 양방향 영상통화(≈1)를 거른다
+  rev_floor: 0.5
+  skip_ap_tx: false     # true면 공유기가 보낸 링크는 점수를 매기지 않는다
+
+# 주기성: 박자 세기(피크 ÷ 2~100 Hz 중앙값) 기준을 넘는 가장 큰 단계의 점수
+beat:
+  levels:
+    - {min_strength: 100, points: 2}
+    - {min_strength: 300, points: 3}
+  beacon_hz: 9.765625   # 비콘 100 TU (102.4 ms). 피크가 이 배수 ±tol이면 주기성 0점
+  beacon_harmonics: [1, 2, 3]
+  beacon_tol_hz: 0.1
+
+# 집적도: BlockAck 하나당 새 패킷 수가 max 이하이면 점수
+pkts_per_ba:
+  max: 6
+  points: 2
+  sources: [ba]         # BlockAck로 센 링크만 (해독 데이터로 센 링크는 판단 불가)
+
+# 지속성: 3초 칸 합의 최솟값 ÷ 중앙값
+floor:
+  min: 0.5
+  points: 0.5
+
+cut: 4.0                # 이 점수 이상이면 후보 (0~1 점수로 0.73)
+
+# 후보 틱(2초마다)을 사건으로 묶는 규칙
+event:
+  on_ticks: 2           # 후보가 2틱 연속이면 경보 시작
+  off_ticks: 3          # 후보 아님이 3틱 연속이면 사건 끝
+  update_sec: 10        # 사건 중 갱신 간격
+  stale_sec: 10         # rf.links가 이보다 오래 끊겼다 오면 새 사건으로 본다

@@ -19,7 +19,7 @@ jobs:
           cache: pip
 
       - name: Install
-        run: pip install -e ".[dev,server]"
+        run: pip install -e ".[dev,server,rf]"  # rf: Pi 수집기 테스트(numpy)
 
       - name: Lint
         run: ruff check .

@@ -1,0 +1,73 @@
+# Template: replace the USB by-id paths, example MACs, and server URL on the Pi.
+# Run from the repository root. The loopback URL requires a local server or an SSH tunnel.
+clock_follow_server: true
+device_id: pi-1
+diag_dir: data/demo/diag
+max_links: 80
+min_rate: 5
+plan:
+  dwell_sec: 2
+  follow:
+    enabled: true
+    min_points: 3
+    pin_owner_sec: 60
+    release_sec: 20
+    ws: config/rf_ws.yaml
+  min_observed_sec: 6
+  warn_uncovered: true
+privacy:
+  only_registered: true
+  rotate: daily
+  secret_file: data/demo/rf_alias_secret
+  send_oui: false
+queue_file: data/demo/queue.db
+registered:
+- name: W3
+  mac: 02:00:00:01:00:01
+- name: N02
+  mac: 02:00:00:01:00:02
+save_jsonl: null
+sensors:
+  rssi-1:
+    channels:
+    - 1
+    - 2
+    - 3
+    mac: 02:00:00:00:00:02
+    port: /dev/serial/by-id/REPLACE_WITH_E2
+    role: rssi
+  rssi-2:
+    channels:
+    - 4
+    - 6
+    - 7
+    mac: 02:00:00:00:00:05
+    port: /dev/serial/by-id/REPLACE_WITH_E5
+    role: rssi
+  rssi-3:
+    channels:
+    - 8
+    - 9
+    - 10
+    mac: 02:00:00:00:00:03
+    port: /dev/serial/by-id/REPLACE_WITH_E3
+    role: rssi
+  rssi-4:
+    channels:
+    - 11
+    - 12
+    - 13
+    mac: 02:00:00:00:00:04
+    port: /dev/serial/by-id/REPLACE_WITH_E4
+    role: rssi
+  scan-ap:
+    channels:
+    - 5
+    mac: 02:00:00:00:00:01
+    port: /dev/serial/by-id/REPLACE_WITH_E1
+    role: scan
+serial_read: bulk
+server: http://127.0.0.1:18765
+status_sec: 10
+step_sec: 2
+window_sec: 30
