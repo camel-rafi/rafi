@@ -7,12 +7,19 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
 
+  // 등급은 서버가 보낸 "L1"·"L2"·"L3" 값 그대로 쓰고, 보이는 문구만 여기서 정한다.
+  //   action  관리자가 할 일. 화면에서 가장 먼저 읽혀야 하는 말이다.
+  //   source  그 판단의 근거가 된 장비. 등급 차이가 결국 이것이다.
+  //   code    등급 표시 상자(gradeCode)에 적는 코드. 색과 별개의 두 번째 단서다 (흑백·색약에서도 구분되도록)
+  // L1·L2·L3라는 숫자는 심각도 순서와 거꾸로여서(L2 > L1 > L3) 주 문구로 쓰지 않는다.
+  // 상자는 표시일 뿐이고, 읽히는 말은 늘 행동 문구(action)나 설명 문장(plain)이다.
   const GRADE = {
-    L2: { label: "L2 우선 확인", order: 0 },
-    L1: { label: "L1 확인 요청", order: 1 },
-    L3: { label: "L3 알림", order: 2 },
+    // plain: 이 시스템을 모르는 관리자도 읽히는 문장 (개요의 등급 카드)
+    L2: { code: "L2", action: "지금 확인", source: "행동+전파 감지", order: 0, plain: "수상한 행동과 카메라 전파가 함께 감지되었습니다." },
+    L1: { code: "L1", action: "확인 필요", source: "행동 감지만", order: 1, plain: "수상한 행동이 감지되었습니다." },
+    L3: { code: "L3", action: "참고", source: "전파 감지만", order: 2, plain: "카메라 전파가 감지되었습니다." },
   };
-  const SOURCE = { radar: "레이더", rf: "RF" };
+  const SOURCE = { radar: "수상한 행동", rf: "카메라 전파" };
 
   function element(tag, className, content) {
     const node = document.createElement(tag);
@@ -130,31 +137,111 @@
     return b.updated_at.localeCompare(a.updated_at);
   }
 
-  function gradeBadge(grade) {
-    return element("span", `badge ${grade}`, GRADE[grade].label);
+  // 제목·aria-label·SVG 텍스트처럼 글자만 필요한 곳에서 쓰는 문구
+  // options.source: 근거까지 붙인다 ("지금 확인 · 행동+전파 감지")
+  function gradeText(grade, options = {}) {
+    const { action, source } = GRADE[grade];
+    return options.source ? `${action} · ${source}` : action;
+  }
+
+  // 등급 코드가 적힌 작은 상자 ("L2"). 배지·등급 카드 앞에 붙는다
+  function gradeCode(grade) {
+    return element("span", "grade-code", GRADE[grade].code);
+  }
+
+  // 배지: 코드 상자 + 행동 문구
+  function gradeBadge(grade, options = {}) {
+    const box = element("span", `badge ${grade}`);
+    box.append(gradeCode(grade), gradeText(grade, options));
+    return box;
   }
 
   // 근거 묶기
-  // 레이더는 사건이 이어지는 동안 2초마다 갱신을 보내므로 같은 사건의 근거가 계속 쌓인다.
-  // 레이더 근거는 하나로 묶어 가장 최근 것만 보이고 갱신 횟수를 붙인다.
-  // (서버가 event_id를 처리하면 한 경보에 붙은 레이더 사건을 사건별로 나눌 수 있다)
+  // 레이더는 사건이 이어지는 동안 2초마다 같은 event_id로 갱신을 보내므로 같은 사건의 근거가 계속 쌓인다.
+  // 레이더 근거는 사건(event_id)별로 묶어 가장 최근 것만 보이고, 갱신 횟수와 사건 구간을 붙인다.
+  // 한 경보에 레이더 사건이 여럿일 수 있다: 같은 구역에서 융합 시간창(120초) 안에 다시 일어난 사건은
+  // 서버가 같은 경보에 붙인다. 이때는 "레이더 사건 1, 2"로 나눠 보인다.
+  // event_id가 없는 예전 근거는 구간이 이어지면(SAME_EVENT_GAP_MS 안) 같은 사건으로 본다.
   // RF는 이어지는 전송마다 한 번만 판단하므로 하나하나가 다른 근거다. 묶지 않는다.
-  // 서버는 근거를 받은 순서대로 주므로 뒤에 있을수록 최근 것이다.
+  // 서버는 근거를 받은 순서대로 주므로 뒤에 있을수록 최근 것이다. 묶음은 사건 시작 순서로 보인다.
+  const SAME_EVENT_GAP_MS = 2000; // 레이더 탐지기의 merge_gap_s와 같은 값
+
   function groupEvidence(evidence) {
     const groups = [];
-    let radar = null;
+    const byEventId = new Map();
+    let lastRadar = null;
     for (const e of evidence) {
       if (e.source !== "radar") {
-        groups.push({ source: e.source, latest: e, history: [] });
-      } else if (!radar) {
-        radar = { source: "radar", latest: e, history: [] };
-        groups.push(radar);
-      } else {
-        radar.history.unshift(radar.latest); // 이전 갱신은 최근 것부터
-        radar.latest = e;
+        groups.push(newGroup(e, `${e.source}-${groups.length}`));
+        continue;
       }
+      let group = null;
+      if (e.event_id) group = byEventId.get(e.event_id) || null;
+      else if (continuesWithoutId(lastRadar, e)) group = lastRadar;
+
+      if (!group) {
+        group = newGroup(e, e.event_id || `radar-${groups.length}`);
+        groups.push(group);
+        if (e.event_id) byEventId.set(e.event_id, group);
+      } else {
+        group.history.unshift(group.latest); // 이전 갱신은 최근 것부터
+        group.latest = e;
+        // 시간대 표기가 달라도 맞게 비교하도록 시각으로 바꿔 비교한다
+        if (new Date(e.event_start) < new Date(group.start)) group.start = e.event_start;
+        if (new Date(e.event_end) > new Date(group.end)) group.end = e.event_end;
+      }
+      lastRadar = group;
     }
+    groups.sort((a, b) => new Date(a.start) - new Date(b.start)); // 시작 순서 (같으면 받은 순서)
+    const radar = groups.filter((g) => g.source === "radar");
+    if (radar.length > 1) radar.forEach((g, i) => (g.label = `수상한 행동 ${i + 1}`));
     return groups;
+  }
+
+  function newGroup(e, key) {
+    return {
+      key, // 다시 그려도 같은 묶음을 찾을 수 있는 값 (펼침 상태 유지용)
+      source: e.source,
+      label: SOURCE[e.source],
+      eventId: e.event_id || null,
+      latest: e,
+      history: [],
+      start: e.event_start,
+      end: e.event_end,
+    };
+  }
+
+  function continuesWithoutId(group, e) {
+    if (!group || group.eventId) return false;
+    return new Date(e.event_start) - new Date(group.end) <= SAME_EVENT_GAP_MS;
+  }
+
+  // 46초, 1분 12초, 1시간 3분
+  function duration(ms) {
+    const seconds = Math.max(0, Math.round(ms / 1000));
+    if (seconds < 60) return `${seconds}초`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return seconds % 60 ? `${minutes}분 ${seconds % 60}초` : `${minutes}분`;
+    return minutes % 60 ? `${Math.floor(minutes / 60)}시간 ${minutes % 60}분` : `${Math.floor(minutes / 60)}시간`;
+  }
+
+  // 14:02:11~14:02:57 (46초)
+  function eventSpan(start, end) {
+    return `${clock(start)}~${clock(end)} (${duration(new Date(end) - new Date(start))})`;
+  }
+
+  // 가장 최근에 갱신된 레이더 사건 묶음 (진행 중 표시용)
+  function latestRadarGroup(alert) {
+    const last = [...alert.evidence].reverse().find((e) => e.source === "radar");
+    if (!last) return null;
+    return groupEvidence(alert.evidence).find((group) => group.latest === last) || null;
+  }
+
+  // "진행 중 · 46초째". 길이는 레이더가 보낸 사건 시작·끝으로 재므로 시계 차이와 상관없다
+  function ongoingTag(alert) {
+    const group = latestRadarGroup(alert);
+    const length = group ? ` · ${duration(new Date(group.end) - new Date(group.start))}째` : "";
+    return element("span", "ongoing", `진행 중${length}`);
   }
 
   function reasonList(reasons) {
@@ -163,27 +250,68 @@
     return list;
   }
 
+  // 목록용 근거 한 줄.
+  // 목록에서는 "어느 장비가 얼마나 확신했고, 얼마나 길었나"만 있으면 훑을 수 있다.
+  // 근거 전문은 경보 상세에서 본다 (목록에 다 펼치면 500건이 불릿 벽이 된다).
+  //   레이더 0.86 · RF 0.91 · 1분 12초 · 갱신 23회
+  function evidenceSummary(alert) {
+    const box = element("p", "evidence-summary");
+    const groups = groupEvidence(alert.evidence);
+    if (!groups.length) {
+      box.append(element("span", "muted", "근거 없음"));
+      return box;
+    }
+
+    // 출처별 가장 높은 점수 (레이더 사건이 여럿이면 가장 높은 것)
+    const best = new Map();
+    for (const group of groups) {
+      const previous = best.get(group.source);
+      if (previous === undefined || group.latest.score > previous) best.set(group.source, group.latest.score);
+    }
+
+    // 출처는 항상 같은 순서로 (레이더 → RF). 근거가 들어온 순서를 따르면
+    // 행마다 자리가 바뀌어 위아래로 훑을 때 비교가 안 된다
+    const parts = [];
+    for (const source of Object.keys(SOURCE)) {
+      if (!best.has(source)) continue;
+      parts.push(element("span", "source", `${SOURCE[source]} ${best.get(source).toFixed(2)}`));
+    }
+
+    const start = Math.min(...groups.map((g) => new Date(g.start).getTime()));
+    const end = Math.max(...groups.map((g) => new Date(g.end).getTime()));
+    parts.push(duration(end - start));
+
+    // 레이더는 사건 중 2초마다 갱신을 보낸다. 횟수가 근거의 두께를 보여 준다
+    const updates = groups.reduce((n, g) => n + (g.source === "radar" ? g.history.length + 1 : 0), 0);
+    if (updates) parts.push(`갱신 ${updates}회`);
+
+    parts.forEach((part, index) => {
+      if (index) box.append(element("span", "sep", "·"));
+      box.append(part);
+    });
+    return box;
+  }
+
   // options.history: 이전 갱신을 펼쳐 볼 수 있게 한다 (경보 상세)
-  // options.historyOpen, options.onToggle: 다시 그려도 펼침 상태가 유지되도록 화면이 들고 있는 값
+  // options.openHistory: 펼친 묶음의 key 모음 (Set). 다시 그려도 펼침 상태가 유지되도록 화면이 들고 있는다
   function evidenceList(alert, options = {}) {
     const list = element("ul", "evidence");
     for (const group of groupEvidence(alert.evidence)) {
-      const item = element("li", "evidence-group");
+      const item = element("li", `evidence-group ${group.source}`);
       const head = element("div", "evidence-head");
-      head.append(element("span", "source", `${SOURCE[group.source]} ${group.latest.score.toFixed(2)}`));
+      head.append(element("span", "source", `${group.label} ${group.latest.score.toFixed(2)}`));
       if (group.history.length) head.append(element("span", "updates", `갱신 ${group.history.length + 1}회`));
+      head.append(element("span", "span", eventSpan(group.start, group.end)));
       item.append(head, reasonList(group.latest.reasons));
 
       if (options.history && group.history.length) {
         const details = element("details", "evidence-history");
-        details.open = Boolean(options.historyOpen);
-        details.addEventListener("toggle", () => {
-          if (options.onToggle) options.onToggle(details.open);
-        });
+        details.dataset.key = group.key;
+        details.open = Boolean(options.openHistory && options.openHistory.has(group.key));
         details.append(element("summary", "", `이전 갱신 ${group.history.length}건`));
         const history = element("ol", "history");
         for (const e of group.history) {
-          history.append(element("li", "", [e.score.toFixed(2), ...e.reasons].join(" · ")));
+          history.append(element("li", "", [clock(e.event_end), e.score.toFixed(2), ...e.reasons].join(" · ")));
         }
         details.append(history);
         item.append(details);
@@ -266,8 +394,15 @@
     highestGrade,
     byPriority,
     byRecentUpdate,
+    gradeText,
     gradeBadge,
+    gradeCode,
     groupEvidence,
+    duration,
+    eventSpan,
+    latestRadarGroup,
+    ongoingTag,
+    evidenceSummary,
     evidenceList,
     ackControls,
     syncList,

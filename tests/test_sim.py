@@ -14,7 +14,7 @@ from rafi.common.messages import (
     RadarStatusMessage,
 )
 from rafi.server.app import create_app
-from rafi.sim.scenarios import SCENARIOS, Clock, Simulator, demo_sequence
+from rafi.sim.scenarios import POSE_DEMO_EVENT_PREFIX, SCENARIOS, Clock, Simulator, demo_sequence
 from rafi.sim.sender import MESSAGES_PATH, RejectedError, Sender
 
 REPO_CONFIG = Path(__file__).parents[1] / "config" / "rafi.yaml"
@@ -50,6 +50,7 @@ def radar_device(client) -> dict:
         ("radar-then-rf", [("L2", "dispenser_top")]),
         ("rf-then-radar", [("L2", "dispenser_top")]),
         ("two-zones", [("L2", "dispenser_top"), ("L2", "sanbox_top")]),
+        ("pose-demo", [("L1", "sanbox_low")]),
     ],
 )
 def test_scenario_produces_expected_alerts(client, name, expected):
@@ -82,7 +83,7 @@ def test_demo_keeps_scenarios_separate(client):
     for scenario in demo_sequence():
         simulator.run(scenario)
 
-    assert [grade for grade, _ in alerts(client)] == ["L1", "L3", "L2", "L2", "L2", "L2"]
+    assert [grade for grade, _ in alerts(client)] == ["L1", "L3", "L2", "L2", "L2", "L2", "L1"]
 
 
 # ---------- 전송 규칙 ----------
@@ -173,3 +174,19 @@ def test_message_body_uses_spec_field_names():
     sender.send(status_message())
     assert sent[0]["schema"] == "1.0"
     assert "schema_version" not in sent[0]
+
+
+def test_pose_demo_sends_one_event_with_updates(client):
+    run(client, "pose-demo")
+    [alert] = client.get("/api/v1/alerts").json()
+    event_ids = {e["event_id"] for e in alert["evidence"]}
+    assert len(alert["evidence"]) == 13  # 26초 동안 2초마다 갱신
+    assert len(event_ids) == 1
+    assert event_ids.pop().startswith(POSE_DEMO_EVENT_PREFIX)
+
+
+def test_pose_demo_runs_get_separate_events(client):
+    run(client, "pose-demo")
+    client.post(f"/api/v1/alerts/{client.get('/api/v1/alerts').json()[0]['alert_id']}/ack")
+    run(client, "pose-demo")
+    assert len(client.get("/api/v1/alerts").json()) == 2

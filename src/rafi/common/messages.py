@@ -10,10 +10,12 @@
 - rf.status의 sensors에 role·channels·error, 상태에 follow 추가 (ESP 역할 나누기, 2026-11-29).
 """
 
-from typing import Annotated, Literal, Self
+from datetime import time
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -23,6 +25,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     TypeAdapter,
+    field_validator,
     model_validator,
 )
 
@@ -230,6 +233,67 @@ class DeviceStatus(Model):
     error: str | None = None
 
 
+# ---------- 청소 시간대 ----------
+
+MAX_CLEANING_WINDOWS = 10
+
+
+class CleaningWindow(Model):
+    """하루 중 청소하는 시간대. 끝 시각은 포함하지 않는다. 자정을 넘는 시간대는 둘로 나눠 넣는다."""
+
+    start: time
+    end: time
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def require_text(cls, value: Any) -> Any:
+        # YAML은 따옴표 없는 10:00을 숫자 600으로 읽어 엉뚱한 시각이 된다
+        if not isinstance(value, str):
+            raise ValueError('시각은 "10:00"처럼 따옴표로 감싸야 합니다')
+        return value
+
+    @model_validator(mode="after")
+    def check_order(self) -> Self:
+        if self.end <= self.start:
+            raise ValueError(f"끝 시각이 시작 시각보다 늦어야 합니다: {self.start:%H:%M}~{self.end:%H:%M}")
+        return self
+
+    def label(self) -> str:
+        return f"{self.start:%H:%M}~{self.end:%H:%M}"
+
+
+def check_cleaning_windows(windows: list[CleaningWindow]) -> list[CleaningWindow]:
+    """시간대끼리 겹치지 않게 하고 시작 순으로 정렬한다. 맞닿는 것(10:30 끝, 10:30 시작)은 괜찮다."""
+    if len(windows) > MAX_CLEANING_WINDOWS:
+        raise ValueError(f"청소 시간대는 {MAX_CLEANING_WINDOWS}개까지 넣을 수 있습니다")
+    ordered = sorted(windows, key=lambda w: w.start)
+    for before, after in zip(ordered, ordered[1:], strict=False):
+        if after.start < before.end:
+            raise ValueError(f"청소 시간대가 겹칩니다: {before.label()}, {after.label()}")
+    return ordered
+
+
+CleaningWindows = Annotated[list[CleaningWindow], AfterValidator(check_cleaning_windows)]
+
+
+class CleaningSchedule(Model):
+    windows: list[CleaningWindow]
+    source: Literal["config", "admin"]  # config: 설정 파일 값, admin: 대시보드에서 바꾼 값
+    updated_at: AwareDatetime | None = None  # 관리자가 마지막으로 바꾼 시각
+
+
+class CleaningUpdate(Model):
+    """대시보드가 보내는 새 청소 시간대 목록."""
+
+    windows: CleaningWindows
+
+
+class RoomOccupancy(Model):
+    room: str = Field(min_length=1)
+    occupied: bool | None = None  # 최근 레이더 재실 정보가 없으면 None (화면은 표시하지 않음)
+    last_seen: AwareDatetime | None = None  # 서버가 마지막으로 받은 시각
+
+
 # ---------- envelope ----------
 
 
@@ -283,6 +347,16 @@ class AlertUpdatedMessage(Envelope):
 class DeviceStatusMessage(Envelope):
     type: Literal["device.status"]
     payload: DeviceStatus
+
+
+class CleaningUpdatedMessage(Envelope):
+    type: Literal["cleaning.updated"]
+    payload: CleaningSchedule
+
+
+class RoomOccupancyMessage(Envelope):
+    type: Literal["room.occupancy"]
+    payload: RoomOccupancy
 
 
 SensorMessage = Annotated[

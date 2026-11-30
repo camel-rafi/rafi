@@ -45,13 +45,14 @@ def main():
     ap.add_argument("--device-id", default="radar-1")
     ap.add_argument("--jsonl", default=None, help="모든 메시지를 저장할 파일")
     ap.add_argument("--post", default=None, help="서버 주소 (POST, JSON). 예: http://서버주소:8000/api/v1/messages")
+    ap.add_argument("--pose-url", default=None, help="같은 점군을 넘길 자세 프로그램 주소 (radar_pose --source push). 예: http://127.0.0.1:8765")
     ap.add_argument("--quiet", action="store_true", help="화면에는 경보만")
     a = ap.parse_args()
 
     s = Settings(source="replay" if a.replay else "radar", host=a.host or "", port=a.port, replay=a.replay or "",
                  speed=a.speed, stall=a.stall, bg_mode="folder" if a.bg_folder else "learn",
                  learn_s=a.learn_bg or 0.0, bg_folder=a.bg_folder or "", room=a.room, device_id=a.device_id,
-                 post=a.post or "", jsonl=a.jsonl or "", out_dir="out/rt")
+                 post=a.post or "", pose_url=a.pose_url or "", jsonl=a.jsonl or "", out_dir="out/rt")
     printer = PrintSink(quiet=a.quiet)
 
     def emit(kind, data):

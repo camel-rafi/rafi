@@ -43,6 +43,7 @@ class Settings:
     device_id: str = "radar-1"
     post: str = ""  # 비우면 서버로 안 보냄
     jsonl: str = ""  # 비우면 저장 안 함
+    pose_url: str = ""  # 비우면 자세 프로그램(radar_pose)으로 점군을 안 넘김. 예: http://127.0.0.1:8765
     out_dir: str = str(REPO / "out" / "rt")
 
 
@@ -124,6 +125,11 @@ def run_session(s: Settings, stop: threading.Event, emit: Callable[[str, object]
                 if "start" not in anchor:
                     anchor["start"] = datetime.now(KST) - timedelta(seconds=float(t))
                 return anchor["start"] + timedelta(seconds=float(t))
+        pose = None
+        if s.pose_url:  # 같은 점군을 자세 프로그램에도 넘김 (레이더에는 여기만 연결)
+            from .pose_forward import PoseForwarder
+            pose = PoseForwarder(s.pose_url)
+            emit("log", f"점군을 자세 프로그램에도 보냄: {s.pose_url}")
         det = Detector(stall_path, bg_codes, room=s.room, device_id=s.device_id, clock=clock)
         emit("log", "탐지 시작")
         emit("running", None)
@@ -154,6 +160,8 @@ def run_session(s: Settings, stop: threading.Event, emit: Callable[[str, object]
             if not was_connected:
                 emit("log", "레이더 다시 연결됨")
                 was_connected = True
+            if pose:
+                pose.send(t, pts)
             for m in det.step(t, pts):
                 send(m)
             n_rate += 1
@@ -176,6 +184,8 @@ def run_session(s: Settings, stop: threading.Event, emit: Callable[[str, object]
             send(m)
         if http:
             http.flush()
+        if pose:
+            pose.flush()
         stats()
         emit("log", "멈춤" if stop.is_set() else "재생 끝")
     except Exception as e:  # noqa: BLE001 - 화면에 그대로 보여 줌

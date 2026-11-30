@@ -12,7 +12,7 @@
 
   const REFRESH_MS = 10000;
   const MESSAGE_LIMIT = 100;
-  const KIND = { radar: "레이더", rf: "RF" };
+  const KIND = { radar: "행동 감지 센서", rf: "전파 감지 센서" };
   const TYPES = ["radar.detection", "radar.status", "radar.occupancy", "rf.links", "rf.window", "rf.status"];
 
   function mount(root) {
@@ -53,7 +53,15 @@
     const list = element("ol", "messages");
     panel.append(panelHead, status, list);
 
-    root.append(crumbs, head, cards, historyNote, panel);
+    // ---------- 자세 프로그램 ----------
+    const poseCard = element("section", "pose-status");
+    poseCard.setAttribute("aria-label", "자세 프로그램 상태");
+
+    // 자세 프로그램이 켜져 있으면 지금 자세를 바로 보는 칸 (설치·시험할 때 자세가 제대로 나오는지 확인하는 용도)
+    const liveSlot = element("div", "pose-live-slot");
+    let live = null;
+
+    root.append(crumbs, head, cards, poseCard, liveSlot, historyNote, panel);
 
     async function load() {
       try {
@@ -65,6 +73,25 @@
       }
       loaded = true;
       renderMessages();
+    }
+
+    async function loadPose() {
+      try {
+        const value = await api.getPoseStatus();
+        poseCard.replaceChildren(poseStatusCard(value));
+        if (value.enabled && !live) {
+          live = RaFi.pose.createLive("실시간 자세 (확인용)");
+          liveSlot.replaceChildren(live.node);
+        } else if (!value.enabled && live) {
+          live.stop();
+          live = null;
+          liveSlot.replaceChildren();
+        }
+        if (live) live.setRoom(store.state.room);
+      } catch (error) {
+        console.error(error);
+        poseCard.replaceChildren(element("p", "muted small", "자세 프로그램 상태를 불러오지 못했습니다."));
+      }
     }
 
     function renderCards() {
@@ -126,17 +153,23 @@
 
     function update(change) {
       if (change.kind === "all" || change.kind === "devices") renderCards();
+      if (change.kind === "all" && live) live.setRoom(store.state.room);
     }
 
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(() => {
+      load();
+      loadPose();
+    }, REFRESH_MS);
     renderCards();
     renderMessages();
     load();
+    loadPose();
 
     return {
       update,
       unmount() {
         clearInterval(timer);
+        if (live) live.stop();
       },
     };
   }
@@ -155,6 +188,34 @@
     add("오류", (status && status.error) || "없음");
     const p = config.position_cm;
     add("설치 위치", p ? `x ${p.x} · y ${p.y} · 높이 ${p.z} cm` : "평면도 위치 없음");
+    card.append(top, facts);
+    return card;
+  }
+
+  const POSE_STATE = {
+    live: "사람 추적 중",
+    tracking_gap: "추적할 사람 없음 (또는 잠깐 놓침)",
+    warming_up: "준비 중 (처음 관측을 모으는 중)",
+    reacquiring: "다시 찾는 중",
+  };
+
+  // 자세 프로그램(radar_pose) 연결 상태. 서버가 연동을 안 켰으면 안내만 한다
+  function poseStatusCard(value) {
+    if (!value.enabled) {
+      return element("p", "muted small", "자세 프로그램 연동이 꺼져 있습니다. 서버를 켤 때 환경변수 RAFI_POSE_URL에 자세 프로그램 주소를 주면 켜집니다.");
+    }
+    const ok = Boolean(value.connected && value.fresh);
+    const card = element("article", `card device ${ok ? "ok" : "bad"}`);
+    const top = element("div", "device-top");
+    const chip = element("span", `chip ${ok ? "ok" : "bad"}`);
+    chip.append(element("span", "dot"), ok ? "연결" : "신호 없음");
+    top.append(element("h2", "", "자세 프로그램"), chip);
+    const facts = element("dl", "facts");
+    const add = (name, text) => facts.append(element("dt", "", name), element("dd", "", text));
+    add("상태", ok ? POSE_STATE[value.state] || value.state || "확인 중" : "연결 안 됨 또는 레이더 점이 들어오지 않음");
+    add("마지막 점 수신", value.last_frame_age_ms == null ? "없음" : `${Math.round(value.last_frame_age_ms)} ms 전`);
+    add("쌓아 둔 자세", `${value.buffered_sec ?? 0}초`);
+    add("오류", value.error || "없음");
     card.append(top, facts);
     return card;
   }
