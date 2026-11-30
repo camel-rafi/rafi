@@ -267,11 +267,12 @@ def wait_for(condition, timeout=5.0):
 
 def test_feed_reads_frames_and_health(fake_pose_url):
     buffer = PoseBuffer()
+    started_at = datetime.now().astimezone()
     seen = []
     feed = PoseFeed(fake_pose_url, buffer, seen.append, min_interval_s=0)
     feed.start()
     try:
-        assert wait_for(lambda: len(buffer.window(at(-10000), at(10**6) + timedelta(days=9999))) >= 3
+        assert wait_for(lambda: len(buffer.window(started_at, datetime.now().astimezone())) >= 3
                         and feed.health.get("fresh"))
         status = feed.status()
         assert status["connected"] and status["fresh"] and status["ready"] and status["state"] == "live"

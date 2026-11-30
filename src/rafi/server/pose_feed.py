@@ -218,7 +218,7 @@ class PoseFeed:
         self.health: dict = {}
         self.last_state = ""
         self._last_event = 0.0  # monotonic
-        self._last_live = 0.0
+        self._last_live = float("-inf")  # 부팅 직후에도 첫 프레임은 즉시 전송한다
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._response = None
