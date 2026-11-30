@@ -50,7 +50,7 @@ def radar_device(client) -> dict:
         ("radar-then-rf", [("L2", "dispenser_top")]),
         ("rf-then-radar", [("L2", "dispenser_top")]),
         ("two-zones", [("L2", "dispenser_top"), ("L2", "sanbox_top")]),
-        ("pose-demo", [("L1", "dispenser_top")]),
+        ("pose-demo", [("L1", "sanbox_low")]),
     ],
 )
 def test_scenario_produces_expected_alerts(client, name, expected):
@@ -180,7 +180,7 @@ def test_pose_demo_sends_one_event_with_updates(client):
     run(client, "pose-demo")
     [alert] = client.get("/api/v1/alerts").json()
     event_ids = {e["event_id"] for e in alert["evidence"]}
-    assert len(alert["evidence"]) == 7  # 2초마다 7번 갱신
+    assert len(alert["evidence"]) == 13  # 26초 동안 2초마다 갱신
     assert len(event_ids) == 1
     assert event_ids.pop().startswith(POSE_DEMO_EVENT_PREFIX)
 

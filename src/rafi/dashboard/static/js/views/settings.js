@@ -216,6 +216,8 @@
 
     draw();
     load();
+    mountThemeToggle(root);
+    mountDevicesToggle(root);
     const demo = mountDemo(root);
     return {
       update(change) {
@@ -225,6 +227,57 @@
     };
   }
 
+  // ---------- 다크 모드: 이 브라우저에만 저장한다 ----------
+  function mountThemeToggle(root) {
+    const panel = element("section", "panel settings");
+    panel.setAttribute("aria-labelledby", "theme-title");
+    const title = element("h2", "", "다크 모드");
+    title.id = "theme-title";
+    const intro = element("p", "muted small-text", "어두운 화면으로 바꿉니다. 정하지 않으면 컴퓨터의 화면 설정을 따릅니다. 이 브라우저에만 저장됩니다.");
+    const toggle = button("", "demo-toggle");
+    const reset = button("컴퓨터 설정 따르기", "theme-reset");
+    const actions = element("div", "theme-actions");
+    actions.append(toggle, reset);
+    panel.append(title, intro, actions);
+    root.append(panel);
+
+    function draw() {
+      const dark = RaFi.theme.effective() === "dark";
+      toggle.setAttribute("aria-pressed", String(dark));
+      toggle.textContent = dark ? "다크 모드 켜짐 (누르면 끔)" : "다크 모드 꺼짐 (누르면 켬)";
+      reset.hidden = !RaFi.theme.isOverridden();
+    }
+    toggle.addEventListener("click", () => {
+      RaFi.theme.set(RaFi.theme.effective() === "dark" ? "light" : "dark");
+    });
+    reset.addEventListener("click", () => RaFi.theme.set(null));
+    RaFi.theme.onChange(draw); // 컴퓨터 설정이 바뀌어도 맞춘다
+    draw();
+  }
+
+  // ---------- 장비 화면 보기: 이 브라우저에만 저장한다 ----------
+  function mountDevicesToggle(root) {
+    const panel = element("section", "panel settings");
+    panel.setAttribute("aria-labelledby", "devices-title");
+    const title = element("h2", "", "장비 화면");
+    title.id = "devices-title";
+    const intro = element("p", "muted small-text", "장비 ID와 수신 기록을 보는 점검용 화면입니다. 보이게 하면 메뉴에 '장비'가 나타납니다. 이 브라우저에만 저장됩니다.");
+    const toggle = button("", "demo-toggle");
+    panel.append(title, intro, toggle);
+    root.append(panel);
+
+    function draw() {
+      const on = store.state.showDevices;
+      toggle.setAttribute("aria-pressed", String(on));
+      toggle.textContent = on ? "장비 화면 보이는 중 (누르면 숨김)" : "장비 화면 숨김 (누르면 보임)";
+    }
+    toggle.addEventListener("click", () => {
+      store.setShowDevices(!store.state.showDevices);
+      draw();
+    });
+    draw();
+  }
+
   // ---------- 시연 모드: 가짜 신호를 서버로 보낸다 ----------
   // 켜짐 상태는 서버 메모리에만 있어서 서버를 다시 켜면 꺼진다.
   // 가짜 신호도 실제 경보 흐름을 타므로 경보가 DB에 쌓인다.
@@ -232,7 +285,7 @@
   const DEMO_KINDS = [
     { kind: "radar", label: "수상한 행동", note: "확인 필요(L1) 경보" },
     { kind: "rf", label: "카메라 전파", note: "참고(L3) 경보, 약 20초" },
-    { kind: "pose", label: "수상한 행동 + 자세", note: "확인 필요(L1) 경보, 자세 다시 보기 포함, 약 15초" },
+    { kind: "pose", label: "레이더 자세 시연", note: "시연용 L1 경보 + 12관절 자세, 약 28초" },
   ];
   const DEMO_POLL_MS = 1000;
 
@@ -277,6 +330,7 @@
       draw();
       try {
         state = await call();
+        store.setDemo(state); // 머리글(장비 메뉴)을 바로 바꾼다. 다른 화면에는 서버가 알린다
         status.textContent = done;
       } catch (e) {
         status.textContent = "";
@@ -291,6 +345,7 @@
     async function load() {
       try {
         state = await api.getDemo();
+        if (state.enabled !== store.state.demo.enabled) store.setDemo(state); // 놓친 변경을 머리글에도 맞춘다
       } catch {
         state = null;
       }
@@ -336,6 +391,11 @@
         else draw();
       } else if (change.kind === "all") {
         load();
+      } else if (change.kind === "demo" && !busy) {
+        // 다른 화면에서 켜거나 끔
+        state = { ...(state || {}), ...store.state.demo };
+        draw();
+        watch();
       }
     }
 

@@ -3,29 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RaFi 관리자</title>
-  <link rel="stylesheet" href="style.css">
+  <title>칸지킴이</title>
+  <link rel="stylesheet" href="style.css?v=20261125-toss10">
+  <script src="js/theme.js?v=20261125-toss10"></script>
 </head>
 <body>
   <div id="connection" class="banner" role="alert" hidden>서버 연결이 끊겼습니다. 다시 연결하는 중…</div>
 
   <header class="top">
     <div class="brand">
-      <p class="title">RaFi 관리자</p>
-      <p id="room-name" class="muted">불러오는 중…</p>
+      <img class="logo-mark" src="img/mark-user.png" alt="" width="30" height="40"><span class="wordmark">칸지킴이</span>
     </div>
     <nav class="nav" aria-label="주 메뉴">
       <a href="#/" data-route="home">개요</a>
       <a href="#/alerts" data-route="alerts">경보 <span id="nav-unacked" class="count" hidden></span></a>
-      <a href="#/space" data-route="space">공간</a>
-      <a href="#/devices" data-route="devices">장비</a>
+      <a href="#/devices" data-route="devices" data-devices-only hidden>장비</a>
       <a href="#/settings" data-route="settings">설정</a>
     </nav>
     <div class="chips">
-      <span id="occupancy" class="chip occupancy" hidden></span>
       <span id="cleaning" class="chip" hidden></span>
       <span id="devices"></span>
-      <button id="sound" type="button" class="chip toggle" aria-pressed="true">알림 소리 켜짐</button>
+      <button id="sound" type="button" class="icon-button" aria-pressed="true"></button>
     </div>
   </header>
   <div id="device-warning" class="banner warn" role="status" hidden></div>
@@ -33,20 +31,19 @@
   <main id="view" class="page"></main>
 
   <!-- 순서대로 읽는다: 도우미 → 알림 → 서버 → 상태 → 화면 → 화면 이동 → 시작 -->
-  <script defer src="js/dom.js"></script>
-  <script defer src="js/notify.js"></script>
-  <script defer src="js/api.js"></script>
-  <script defer src="js/store.js"></script>
-  <script defer src="js/views/plan.js"></script>
-  <script defer src="js/views/home.js"></script>
-  <script defer src="js/views/alerts.js"></script>
-  <script defer src="js/views/pose.js"></script>
-  <script defer src="js/views/detail.js"></script>
-  <script defer src="js/views/room3d.js"></script>
-  <script defer src="js/views/space.js"></script>
-  <script defer src="js/views/devices.js"></script>
-  <script defer src="js/views/settings.js"></script>
-  <script defer src="js/router.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="js/dom.js?v=20261125-toss10"></script>
+  <script defer src="js/notify.js?v=20261125-toss10"></script>
+  <script defer src="js/api.js?v=20261125-toss10"></script>
+  <script defer src="js/store.js?v=20261125-toss10"></script>
+  <script defer src="js/views/plan.js?v=20261125-toss10"></script>
+  <script defer src="js/views/home.js?v=20261125-toss10"></script>
+  <script defer src="js/views/alerts.js?v=20261125-toss10"></script>
+  <script defer src="js/views/pose.js?v=20261125-toss10"></script>
+  <script defer src="js/views/detail.js?v=20261125-toss10"></script>
+  <script defer src="js/views/room3d.js?v=20261125-toss10"></script>
+  <script defer src="js/views/devices.js?v=20261125-toss10"></script>
+  <script defer src="js/views/settings.js?v=20261125-toss10"></script>
+  <script defer src="js/router.js?v=20261125-toss10"></script>
+  <script defer src="app.js?v=20261125-toss10"></script>
 </body>
 </html>

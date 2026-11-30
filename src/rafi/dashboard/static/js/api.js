@@ -13,13 +13,14 @@
   }
 
   async function loadSnapshot() {
-    const [rooms, devices, alerts, occupancy] = await Promise.all([
+    const [rooms, devices, alerts, occupancy, demo] = await Promise.all([
       getJson("/rooms"),
       getJson("/devices"),
       getJson("/alerts?limit=500"),
       getJson("/occupancy"),
+      getJson("/demo"),
     ]);
-    return { rooms, devices, alerts, occupancy };
+    return { rooms, devices, alerts, occupancy, demo };
   }
 
   function getDevices() {
@@ -67,6 +68,14 @@
     return response.json();
   }
 
+  // 자세 프로그램 연동 상태. 서버가 연동을 안 켰으면 { enabled: false }, 오래된 서버(404)도 같게 본다
+  async function getPoseStatus() {
+    const response = await fetch(`${API}/pose/status`);
+    if (response.status === 404) return { enabled: false };
+    if (!response.ok) throw new Error(`/pose/status: ${response.status}`);
+    return response.json();
+  }
+
   // 시연 모드 { enabled, running }. 서버를 다시 켜면 꺼진다
   function getDemo() {
     return getJson("/demo");
@@ -111,5 +120,5 @@
     };
   }
 
-  RaFi.api = { getJson, loadSnapshot, getDevices, getMessages, postAck, getCleaning, putCleaning, resetCleaning, getDemo, putDemo, runDemo, connectLive };
+  RaFi.api = { getJson, loadSnapshot, getDevices, getMessages, postAck, getCleaning, putCleaning, resetCleaning, getDemo, putDemo, runDemo, getPoseStatus, connectLive };
 })((window.RaFi = window.RaFi || {}));

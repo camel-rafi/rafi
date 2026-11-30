@@ -9,6 +9,13 @@
 
   // 위에서 보면 칸 대부분을 덮는 구역. 구역으로 그리지 않고, 경보가 있으면 칸 테두리로 강조한다
   const WIDE_ZONES = new Set(["high", "stall"]);
+  // 평면도에 그리는 등급. L3(카메라 전파만)는 위치가 없어 평면도에 그리지 않는다
+  const PLAN_GRADES = ["L2", "L1"];
+  // 변기는 위에서 본 모양(뒷벽 쪽 물탱크 + 앞쪽 타원 변기)으로 그린다. 물탱크는 변기 길이의 이 비율
+  const TOILET_TANK_RATIO = 0.25;
+  // 바닥이 이 높이(cm)보다 높은 기물(선반·환풍구)은 머리 위에 있으므로 채우지 않고 윤곽만 그린다.
+  // 채우면 아래에 있는 변기를 가린다 (건축 평면도에서 머리 위 기물을 선으로만 그리는 것과 같다)
+  const OVERHEAD_CM = 130;
   const KIND = { radar: "행동 감지 센서", rf: "전파 감지 센서" };
 
   // 경보 목록 → 구역별 가장 높은 등급
@@ -21,7 +28,8 @@
     return grades;
   }
 
-  function drawPlan(svg, room, grades) {
+  function drawPlan(svg, room, allGrades) {
+    const grades = new Map([...allGrades].filter(([, grade]) => PLAN_GRADES.includes(grade)));
     const margin = 12;
     const { x: width, y: depth } = room.size_cm;
     svg.setAttribute("viewBox", `${-margin} ${-margin} ${width + margin * 2} ${depth + margin * 2}`);
@@ -35,18 +43,25 @@
     const activeZones = [...grades.keys()]
       .filter((roi) => !WIDE_ZONES.has(roi) && room.zones[roi])
       .map((roi) => room.zones[roi]);
-    for (const fixture of Object.values(room.fixtures)) {
+    // 바닥 기물을 먼저, 머리 위 기물을 나중에 그린다. 머리 위 기물은 이름을 상자 윗부분에 적어
+    // 아래 기물(물탱크·위생용품 함)의 이름이나 채움에 가리지 않게 한다
+    const isOverhead = ([, fixture]) => Boolean(fixture.z_cm && fixture.z_cm[0] >= OVERHEAD_CM);
+    const fixtures = Object.entries(room.fixtures);
+    for (const [fixtureId, fixture] of [...fixtures.filter((f) => !isOverhead(f)), ...fixtures.filter(isOverhead)]) {
       // 경보가 뜬 구역과 겹치는 기물은 이름을 숨겨 구역 이름이 읽히게 한다
       const covered = activeZones.some((zone) => overlaps(zone, fixture));
-      drawArea(svg, fixture, "fixture", covered ? null : fixture.name);
+      const label = covered ? null : fixture.name;
+      if (fixtureId === "toilet") drawToilet(svg, fixture, label);
+      else if (isOverhead([fixtureId, fixture])) drawArea(svg, fixture, "fixture overhead", label, null, "top");
+      else drawArea(svg, fixture, "fixture", label);
     }
+    // 위험 구역은 평소에는 그리지 않고, 경보가 난 구역만 등급 무늬 상자로 그린다
     const labels = [];
-    for (const [zoneId, zone] of Object.entries(room.zones)) {
-      if (WIDE_ZONES.has(zoneId)) continue;
-      const grade = grades.get(zoneId);
+    for (const [zoneId, grade] of grades) {
+      const zone = room.zones[zoneId];
+      if (WIDE_ZONES.has(zoneId) || !zone) continue;
       // 이름 앞에 등급 코드를 붙인다 (배지의 코드 상자와 같은 글자)
-      const label = grade ? `${GRADE[grade].code} ${zone.name}` : null;
-      const node = drawArea(svg, zone, `zone ${grade || ""}`, label, "zone-label");
+      const node = drawArea(svg, zone, `zone ${grade}`, `${GRADE[grade].code} ${zone.name}`, "zone-label");
       if (node) labels.push({ node, zone });
     }
 
@@ -80,7 +95,8 @@
     svg.setAttribute("aria-label", parts.length ? `${base}. ${parts.join(", ")}` : `${base}. 경보 없음`);
   }
 
-  function drawArea(svg, area, className, label, labelClass) {
+  // labelAt: "top"이면 이름을 상자 윗부분에, 아니면 가운데에 적는다
+  function drawArea(svg, area, className, label, labelClass, labelAt) {
     const [x0, x1] = area.x_cm;
     const [y0, y1] = area.y_cm;
     if (y0 === y1 || x0 === x1) {
@@ -90,10 +106,21 @@
     }
     svg.append(rect(x0, y0, x1 - x0, y1 - y0, className));
     if (!label) return null;
-    const node = text((x0 + x1) / 2, (y0 + y1) / 2 + 1.5, label);
+    const node = text((x0 + x1) / 2, labelAt === "top" ? y0 + 5 : (y0 + y1) / 2 + 1.5, label);
     if (labelClass) node.setAttribute("class", labelClass);
     svg.append(node);
     return node;
+  }
+
+  // 변기: 뒷벽 쪽 물탱크(사각형) + 앞쪽 변기(타원). 설정의 변기 범위를 그대로 나눠 쓴다
+  function drawToilet(svg, area, label) {
+    const [x0, x1] = area.x_cm;
+    const [y0, y1] = area.y_cm;
+    const tankEnd = y0 + (y1 - y0) * TOILET_TANK_RATIO;
+    svg.append(rect(x0, y0, x1 - x0, tankEnd - y0, "fixture toilet"));
+    const cy = (tankEnd + y1) / 2;
+    svg.append(svgElement("ellipse", { cx: (x0 + x1) / 2, cy, rx: (x1 - x0) / 2, ry: (y1 - tankEnd) / 2, class: "fixture toilet" }));
+    if (label) svg.append(text((x0 + x1) / 2, cy + 1.5, label));
   }
 
   // 구역 이름은 구역보다 넓을 때가 많다 (좁은 구역은 12cm인데 이름은 20cm를 넘는다).
@@ -142,7 +169,7 @@
 
   // 등급별 채움 무늬.
   // 색만으로 등급을 알리면 흑백 인쇄나 적록색약에서 구분이 사라진다.
-  // 무늬(여기) + 테두리 선종(style.css) + 글립이 붙은 이름(아래) 세 가지로 알린다.
+  // 무늬(여기) + 테두리 선종(style.css) + 등급 코드가 붙은 이름(위) 세 가지로 알린다.
   // 무늬 색은 CSS 클래스로 두어 테마가 바뀌면 같이 바뀐다.
   // 타일 크기는 cm 단위다 (viewBox가 칸 치수를 그대로 쓴다).
   // 가장 좁은 구역이 12cm 남짓이므로 타일이 2.5cm는 되어야 무늬로 읽힌다.
@@ -151,8 +178,6 @@
     L2: { size: 2.5, paths: ["M0 0 L2.5 2.5", "M2.5 0 L0 2.5"] },
     // 확인 필요: 한 방향 사선
     L1: { size: 3, paths: ["M0 0 L3 3"] },
-    // 참고: 드문 점 (RF만으로 판단해 위치를 모르는 경우라 평면도에는 거의 안 나온다)
-    L3: { size: 3, paths: ["M1.5 1.5 L1.6 1.5"] },
   };
 
   function defs() {
@@ -193,16 +218,13 @@
 
   function legend() {
     const box = element("div", "plan-legend");
-    for (const grade of Object.keys(GRADE)) {
+    for (const grade of PLAN_GRADES) {
       const row = element("span", "plan-legend-item");
       row.append(swatch(grade), gradeCode(grade), element("span", "", GRADE[grade].action));
       box.append(row);
     }
-    const idle = element("span", "plan-legend-item");
-    idle.append(swatch(""), element("span", "", "조용함"));
-    box.append(idle);
     return box;
   }
 
-  RaFi.plan = { gradesByRoi, drawPlan, createSvg, legend };
+  RaFi.plan = { PLAN_GRADES, gradesByRoi, drawPlan, createSvg, legend };
 })((window.RaFi = window.RaFi || {}));

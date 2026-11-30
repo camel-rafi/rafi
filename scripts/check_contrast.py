@@ -12,7 +12,6 @@ style.css의 :root(라이트)와 :root[data-theme="dark"](다크)에서 토큰�
   python scripts/check_contrast.py --strict  # 목표 미달이 있으면 1로 끝남 (CI용)
 
 토큰 값을 바꿨으면 이걸 돌려서 기준을 지키는지 확인한다.
-자세한 배경은 docs/dashboard-design.md 참고.
 """
 
 from __future__ import annotations

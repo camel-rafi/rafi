@@ -20,7 +20,7 @@ def test_dashboard_is_served_at_root(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "RaFi 관리자" in response.text
+    assert "칸지킴이" in response.text
 
 
 ASSETS = [

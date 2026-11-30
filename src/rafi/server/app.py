@@ -39,22 +39,32 @@ from rafi.rf.judge import RfJudge
 from rafi.server.alerts import record_detection
 from rafi.server.cleaning import CleaningSettings
 from rafi.server.config import RoomView, load_config
-from rafi.server.demo import DemoRun, DemoRunner, DemoState, DemoToggle, default_sender
+from rafi.server.demo import (
+    DemoRun,
+    DemoRunner,
+    DemoState,
+    DemoToggle,
+    DemoUpdatedMessage,
+    default_sender,
+)
 from rafi.server.devices import DeviceTracker
 from rafi.server.live import LiveHub, server_envelope
 from rafi.server.occupancy import OccupancyTracker
+from rafi.server.pose_feed import PoseFrame, PoseFrameData, PoseFrameMessage, PoseService
 from rafi.server.storage import Storage
 
 DEFAULT_CONFIG_PATH = Path("config/rafi.yaml")
 DEFAULT_DB_PATH = Path("data/rafi.db")
 DASHBOARD_DIR = Path(__file__).parents[1] / "dashboard" / "static"
 DEVICE_CHECK_SEC = 1
+POSE_CHECK_SEC = 1
 
 
 def create_app(
     config_path: str | Path = DEFAULT_CONFIG_PATH,
     db_path: str | Path = DEFAULT_DB_PATH,
     demo: DemoRunner | None = None,
+    pose: PoseService | None = None,
 ) -> FastAPI:
     config = load_config(config_path)
     demo = demo or DemoRunner(default_sender)
@@ -63,6 +73,26 @@ def create_app(
     cleaning = CleaningSettings(config)
     rf_judge = RfJudge()
     hub = LiveHub()
+    # 자세 프로그램(radar_pose) 연동. 환경변수 RAFI_POSE_URL을 줄 때만 켜지고, 없으면 지금과 같다.
+    # 시험에서는 pose를 직접 넘길 수 있다.
+    loop_holder: dict[str, asyncio.AbstractEventLoop] = {}
+
+    def push_pose_frame(frame: PoseFrame) -> None:
+        # 구독 스레드에서 불리므로 이벤트 루프로 넘겨서 보낸다
+        loop = loop_holder.get("loop")
+        if loop is None:
+            return
+        message = PoseFrameMessage(
+            type="pose.frame",
+            payload=PoseFrameData(
+                at=frame.at, state=frame.state, ready=frame.ready, held=frame.held,
+                joints_cm=frame.xyz, valid=frame.valid,
+            ),
+            **server_envelope(frame.at),
+        )
+        loop.call_soon_threadsafe(hub.broadcast, message)
+
+    pose = pose or PoseService.from_env(db_path, push_pose_frame)
 
     def broadcast_occupancy(now: datetime) -> None:
         for room in occupancy.changes(now):
@@ -83,6 +113,12 @@ def create_app(
                 )
             broadcast_occupancy(now)  # 레이더 메시지가 끊긴 것도 여기서 알아챈다
 
+    async def watch_pose() -> None:
+        # 사건이 끝나고 뒤쪽 구간까지 쌓이면 그 경보의 자세 클립을 저장한다
+        while True:
+            await asyncio.sleep(POSE_CHECK_SEC)
+            pose.finalize_due(datetime.now().astimezone())
+
     def detections_from(message: SensorMessage) -> list[Detection]:
         if isinstance(message, RadarDetectionMessage):
             return [message.payload]
@@ -95,9 +131,18 @@ def create_app(
         app.state.storage = Storage(db_path)
         cleaning.load(app.state.storage)
         watcher = asyncio.create_task(watch_devices())
+        pose_watcher = None
+        if pose:
+            loop_holder["loop"] = asyncio.get_running_loop()
+            pose.start()
+            pose_watcher = asyncio.create_task(watch_pose())
         yield
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
+        if pose_watcher:
+            pose_watcher.cancel()
+            await asyncio.gather(pose_watcher, return_exceptions=True)
+            pose.stop()
         app.state.storage.close()
 
     app = FastAPI(title="RaFi 중앙 서버", lifespan=lifespan)
@@ -141,6 +186,8 @@ def create_app(
         # 취소된 경보를 화면에 띄우지 않도록 저장이 끝난 뒤에 알린다
         for alert_message in alert_messages:
             hub.broadcast(alert_message)
+            if pose:
+                pose.track(alert_message.payload)
 
         if accepted and isinstance(message, RadarStatusMessage | RfStatusMessage):
             devices.update(
@@ -195,6 +242,8 @@ def create_app(
     @app.put("/api/v1/demo")
     async def put_demo(toggle: DemoToggle) -> DemoState:
         demo.enabled = toggle.enabled
+        now = datetime.now().astimezone()
+        hub.broadcast(DemoUpdatedMessage(type="demo.updated", payload=demo.state(), **server_envelope(now)))
         return demo.state()
 
     @app.post("/api/v1/demo/run")
@@ -231,6 +280,25 @@ def create_app(
                 AlertUpdatedMessage(type="alert.updated", payload=alert, **server_envelope(now))
             )
         return alert
+
+    @app.get("/api/v1/pose/status")
+    async def get_pose_status() -> dict:
+        # 대시보드가 "자세 준비 중 / 신호 없음"을 구분해 보여 주는 데 쓴다
+        return pose.status() if pose else {"enabled": False}
+
+    @app.get("/api/v1/alerts/{alert_id}/pose")
+    async def get_alert_pose(alert_id: int, request: Request) -> dict:
+        alert = request.app.state.storage.get_alert(alert_id)
+        if alert is None:
+            raise HTTPException(status_code=404, detail="없는 경보입니다")
+        if pose is None:
+            raise HTTPException(status_code=404, detail="자세 연동이 꺼져 있습니다")
+        if not pose.has_radar_evidence(alert):
+            raise HTTPException(status_code=404, detail="레이더 근거가 없는 경보입니다")
+        clip = pose.clip_for(alert, datetime.now().astimezone())
+        if clip is None:
+            raise HTTPException(status_code=404, detail="이 경보 구간의 자세 기록이 없습니다")
+        return clip
 
     @app.websocket("/api/v1/ws")
     async def live_updates(websocket: WebSocket) -> None:

@@ -35,7 +35,7 @@ CAMERA_UPLINK = 60_000  # 바이트/초. 영상 전송
 QUIET_GAP_SEC = 130  # demo에서 시나리오끼리 융합 시간창(120초) 밖으로 떨어뜨린다
 METHOD = "fake-v1"
 # 대시보드의 자세 다시 보기 시연 자료(static/demo/pose/index.json)가 이 접두어의 사건에 붙는다
-POSE_DEMO_EVENT_PREFIX = f"{RADAR_ID}-pose-demo-"
+POSE_DEMO_EVENT_PREFIX = f"{RADAR_ID}-pose-demo-radar12-"
 
 
 class Clock:
@@ -196,7 +196,7 @@ def detection(roi: str, seconds: int = 10) -> Action:
 
 
 def pose_demo_event() -> list[tuple[int, Action]]:
-    """자세 시연 자료와 같은 길이(14초)의 레이더 사건. 1초에 시작해 2초마다 갱신한다.
+    """자세 시연 자료와 같은 길이(26초)의 레이더 사건. 1초에 시작해 2초마다 갱신한다.
 
     실행할 때마다 event_id가 달라서, 확인 처리한 이전 시연 경보에 이어 붙지 않는다.
     """
@@ -208,17 +208,17 @@ def pose_demo_event() -> list[tuple[int, Action]]:
 
     def update(seconds: int, last: bool) -> Action:
         def act(sim: "Simulator") -> None:
-            reasons = [f"디스펜서 위 손 머묾 {seconds}초 (가짜 송신기)"]
+            reasons = [f"화면 시연용 경보 · 레이더 자세 재생 {seconds}/26초", "구간·구역·점수는 시연 설정이며 실제 행동 검출 결과가 아닙니다"]
             if last:
-                reasons.append("머리 숙임 9초 (가짜 송신기)")
-            score = round(0.62 + 0.04 * (seconds // 2 - 1), 2)
-            sim.radar_event_update("dispenser_top", state["event_id"], state["start"], reasons, score)
+                reasons.append("레이더 예측 자세 26초 클립 연결 완료")
+            score = 0.8  # 화면 시연용 고정 점수
+            sim.radar_event_update("sanbox_low", state["event_id"], state["start"], reasons, score)
 
         return act
 
     steps: list[tuple[int, Action]] = [(1, begin)]
-    for seconds in range(2, 15, 2):
-        steps.append((1 + seconds, update(seconds, last=seconds == 14)))
+    for seconds in range(2, 27, 2):
+        steps.append((1 + seconds, update(seconds, last=seconds == 26)))
     return steps
 
 
@@ -275,9 +275,9 @@ SCENARIOS = {
         ),
         Scenario(
             "pose-demo",
-            "레이더 사건 14초 (2초마다 갱신, 자세 다시 보기 시연 자료가 붙음)",
+            "시연용 경보 26초 (레이더 예측 12관절 연결, 실제 검출 아님)",
             "L1",
-            duration_sec=16,
+            duration_sec=28,
             steps=pose_demo_event(),
         ),
         Scenario(

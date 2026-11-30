@@ -12,7 +12,7 @@
   "use strict";
 
   const { element, link, where, gradeBadge, gradeCode, ackControls, syncList, timeLabel, ongoingTag, byPriority, GRADE } = RaFi.dom;
-  const { store, plan } = RaFi;
+  const { store } = RaFi;
 
   function mount(root) {
     // 청소 시간대 경보는 오탐이 많아 기본으로 접어 둔다. 펼친 상태는 이 화면이 기억한다
@@ -48,15 +48,7 @@
 
     lane.append(laneHead, acts, clear, fold);
 
-    // ---------- 경보 위치 평면도 ----------
-    // 위치가 있는 미확인 경보가 있을 때만 보인다. 조용할 때의 빈 평면도는 판단에 쓰이지 않는다
-    const planPanel = element("section", "panel home-plan");
-    const planHead = element("div", "panel-head");
-    planHead.append(element("h2", "", "경보 위치"), link("#/space", "more", "3D로 보기 →"));
-    const svg = plan.createSvg("경보 위치 평면도");
-    planPanel.append(planHead, svg, plan.legend());
-
-    root.append(cardsSection, lane, planPanel);
+    root.append(cardsSection, lane);
 
     function drawCards() {
       const { state } = store;
@@ -102,22 +94,12 @@
       }
     }
 
-    function drawPlan() {
-      const { state } = store;
-      const grades = plan.gradesByRoi(store.unackedAlerts());
-      planPanel.hidden = !state.room || grades.size === 0;
-      // 보이게 한 뒤에 그린다. 숨긴 요소는 getBBox()가 0이라 구역 이름 위치 보정이 건너뛰어진다
-      if (!planPanel.hidden) plan.drawPlan(svg, state.room, grades);
-    }
-
     function update(change) {
       if (change.kind === "ongoing") drawLane(); // 진행 중 표시만 바뀐다
       if (change.kind === "devices" || change.kind === "connection" || change.kind === "tick") return;
 
       drawCards();
       drawLane();
-      // 확인 처리 중 표시만 바뀐 경우에는 평면도를 다시 그리지 않는다
-      if (change.kind !== "ack") drawPlan();
     }
 
     update({ kind: "all" });

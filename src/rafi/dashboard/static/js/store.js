@@ -8,9 +8,14 @@
 //   { kind: "devices" }        장비 상태가 바뀜
 //   { kind: "occupancy" }      칸 사용 여부가 바뀜 (머리글만 쓴다)
 //   { kind: "cleaning" }       청소 시간대가 바뀜 (관리자가 설정 화면에서 바꿈)
+//   { kind: "demo" }           시연 모드를 켜거나 끔 (머리글과 설정 화면만 쓴다)
+//   { kind: "prefs" }          이 브라우저의 화면 설정이 바뀜 (장비 화면 보기. 머리글과 설정 화면만 쓴다)
 //   { kind: "connection" }     서버 연결 여부가 바뀜
 //   { kind: "tick" }           시간이 흘렀음 (30초마다, 시각에 따라 달라지는 표시용)
 //   { kind: "ongoing" }        진행 중인 경보가 바뀜 (사건이 끝났거나 새로 이어짐)
+//
+// 실시간 자세(pose.frame)는 초당 10번쯤 와서 위 알림에 섞지 않고 따로 받는다: subscribePose(listener)로 구독하면
+// listener({ frame, at })를 부른다 (at은 받은 브라우저 시각 ms). 마지막 값은 state.pose에 둔다.
 //
 // 진행 중: 레이더는 사건 중 2초마다 갱신을 보낸다. 브라우저가 그 경보의 레이더 근거가 늘어난 갱신을
 // 마지막으로 받은 지 ONGOING_MS 안이면 진행 중으로 본다. 브라우저 시계만 쓰므로 서버·레이더 PC와
@@ -34,6 +39,12 @@
     occupancy: new Map(),
     alerts: new Map(),
     acking: new Map(), // alert_id → "pending" | "failed"
+    // 시연 모드 { enabled, running } (서버를 다시 켜면 꺼진다)
+    demo: { enabled: false, running: null },
+    // 장비 화면(메뉴·바로가기)을 보일지. 설정 화면에서 바꾸고 이 브라우저에 저장한다. 기본은 숨김
+    showDevices: loadShowDevices(),
+    // 가장 최근 실시간 자세 { frame, at } (서버의 pose.frame). 연동을 안 켰으면 계속 null
+    pose: null,
   };
 
   const ONGOING_MS = 6000; // 2초 갱신을 두 번 놓치면 끝난 것으로 본다
@@ -48,15 +59,28 @@
     return () => listeners.delete(listener);
   }
 
+  const poseListeners = new Set();
+
+  function subscribePose(listener) {
+    poseListeners.add(listener);
+    return () => poseListeners.delete(listener);
+  }
+
+  function putPose(frame) {
+    state.pose = { frame, at: Date.now() };
+    for (const listener of poseListeners) listener(state.pose);
+  }
+
   function notify(change) {
     for (const listener of listeners) listener(change);
   }
 
-  function setSnapshot(rooms, devices, alerts, occupancy = []) {
+  function setSnapshot(rooms, devices, alerts, occupancy = [], demo = null) {
     // M2는 칸 하나만 표시한다
     [state.roomId, state.room] = Object.entries(rooms)[0] || [null, null];
     state.devices = new Map(devices.map((d) => [d.device_id, d]));
     state.occupancy = new Map(occupancy.map((o) => [o.room, o]));
+    if (demo) state.demo = demo;
     state.alerts = new Map(alerts.map((a) => [a.alert_id, a]));
     for (const alertId of [...state.acking.keys()]) {
       const alert = state.alerts.get(alertId);
@@ -110,6 +134,30 @@
     state.cleaning = schedule;
     if (state.room) state.room = { ...state.room, cleaning_windows: schedule.windows };
     notify({ kind: "cleaning" });
+  }
+
+  function loadShowDevices() {
+    try {
+      return localStorage.getItem("rafi.showDevices") === "on";
+    } catch {
+      return false; // 저장소를 못 쓰는 환경이면 숨겨 둔다
+    }
+  }
+
+  function setShowDevices(on) {
+    state.showDevices = on;
+    try {
+      localStorage.setItem("rafi.showDevices", on ? "on" : "off");
+    } catch {
+      // 다음에 열 때 기본값(숨김)으로 돌아갈 뿐이다
+    }
+    notify({ kind: "prefs" });
+  }
+
+  // 서버의 demo.updated 또는 설정 화면의 응답
+  function setDemo(demo) {
+    state.demo = demo;
+    notify({ kind: "demo" });
   }
 
   function putOccupancy(occupancy) {
@@ -168,10 +216,14 @@
   RaFi.store = {
     state,
     subscribe,
+    subscribePose,
+    putPose,
     setSnapshot,
     putAlert,
     putDevice,
     putOccupancy,
+    setDemo,
+    setShowDevices,
     roomOccupied,
     putCleaning,
     setDevices,

@@ -66,7 +66,18 @@ def test_pose_event_id_matches_demo_clip(setup):
     }
     # 대시보드는 이 접두어로 자세 시연 자료(static/demo/pose/index.json)를 붙인다
     assert len(event_ids) == 1
-    assert event_ids.pop().startswith("radar-1-pose-demo-")
+    event_id = event_ids.pop()
+    entries = client.get("/demo/pose/index.json").json()["clips"]
+    entry = next(e for e in entries if event_id.startswith(e["event_id_prefix"]))
+    clip = client.get(f"/demo/pose/{entry['file']}").json()
+    assert clip["source"] == "radar_estimate"
+    assert len(clip["joints"]) == 12
+    assert clip["duration_ms"] == 26000
+    assert clip["event_offset_ms"] == 0
+    assert len(clip["frames"]) == 390
+    assert sum(frame[1] is None for frame in clip["frames"]) == 15
+    alerts = client.get("/api/v1/alerts").json()
+    assert any("시연" in reason for e in alerts[0]["evidence"] for reason in e["reasons"])
 
 
 def test_rejects_second_run_while_running(setup):
@@ -81,3 +92,15 @@ def test_unknown_kind(setup):
     client, _ = setup
     client.put("/api/v1/demo", json={"enabled": True})
     assert client.post("/api/v1/demo/run", json={"kind": "camera"}).status_code == 422
+
+
+def test_toggle_is_pushed_to_dashboards(setup):
+    client, _ = setup
+    with client.websocket_connect("/api/v1/ws") as ws:
+        client.put("/api/v1/demo", json={"enabled": True})
+        client.put("/api/v1/demo", json={"enabled": False})
+        first, second = ws.receive_json(), ws.receive_json()
+
+    assert first["type"] == "demo.updated"
+    assert first["payload"]["enabled"] is True
+    assert second["payload"]["enabled"] is False

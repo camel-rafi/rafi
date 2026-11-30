@@ -1,8 +1,13 @@
 // 자세 다시 보기: 레이더 사건 앞뒤의 사람 자세를 재생한다 (경보 상세에서 쓴다)
 //
-// 자세는 "자세 클립" 파일로 받는다 (형식: docs/pose-clip.md). 영상과 레이더 점은 보여 주지 않는다.
-// 지금은 시연 자료(demo/pose/)만 있다. 카메라 영상에서 추정한 참조 자세이고,
-// 운영에서는 레이더로 추정한 자세가 같은 형식으로 들어온다 (source 값으로 문구가 바뀐다).
+// 자세는 "자세 클립"으로 받는다 (형식: docs/pose-clip.md). 영상과 레이더 점은 보여 주지 않는다.
+// 어디서 받는가 (위에서부터 먼저 되는 것):
+//   1. 서버 클립  GET /api/v1/alerts/{id}/pose  레이더로 추정한 자세 (운영)
+//   2. 시연 클립  demo/pose/  시연 모드가 켜져 있을 때만 쓴다. "시연용 녹화"라고 표시한다
+// 진행 중인 경보와 장비 화면에는 실시간 자세(createLive)도 붙는다. 서버의 pose.frame을 바로 그린다.
+//   3. 둘 다 없으면 자세 프로그램 상태에 맞춰 "자세 신호 없음 / 자세 준비 중 / 자세 기록 없음"을 보여 준다
+//      (서버에 자세 연동이 꺼져 있으면 자세 칸을 아예 띄우지 않는다)
+// 시연 모드가 꺼져 있으면 시연 자료는 경보와 맞아도 보여 주지 않는다 (실제 자세로 오해하지 않도록).
 //
 // 시각 맞추기: 클립 안의 시각 t(ms) ↔ 실제 시각 = base + t
 //   클립에 start가 있으면 base = start (운영)
@@ -11,208 +16,217 @@
 (function (RaFi) {
   "use strict";
 
-  const { element, svgElement, clock } = RaFi.dom;
-
-  const INDEX_URL = "demo/pose/index.json";
+  const { element } = RaFi.dom;
+  const INDEX_URL = "demo/pose/index.json?v=hand-zone";
   const FORMAT = "rafi-pose-clip/1";
-  const TRAIL_MS = 1000; // 손 궤적을 남기는 시간
-  const FLOOR = 88; // 발을 이 높이(cm, 아래가 +)에 맞춰 그린다
-  const SOURCE_TEXT = {
-    camera_reference: {
-      tag: "시연 자료",
-      note: "카메라 영상에서 추정한 참조 자세입니다(사람 모양만). 운영에서는 행동 감지 센서로 추정한 자세가 이 자리에 들어가며, 영상과 센서 측정점은 보여 주지 않습니다.",
-    },
-    radar_estimate: {
-      tag: "추정",
-      note: "행동 감지 센서로 추정한 자세입니다. 영상이 아니며 실제 동작과 다를 수 있습니다.",
-    },
-  };
 
   // ---------- 클립 찾기 ----------
 
+  const RETRY_MS = 10000; // 아직 끝나지 않은 클립을 다시 받는 간격
+  const MAX_RETRIES = 12; // 약 2분
+  const RECENT_MS = 180000; // 이 안에 갱신된 경보는 자세가 아직 쌓이는 중일 수 있다
+  const STATUS_TTL_MS = 3000;
+
+  // 시연 클립 (시연 모드일 때만 쓴다)
   let indexPromise = null;
-  const clips = new Map(); // event_id → 클립 | null(없음)
-  const loading = new Map(); // event_id → Promise
+  const demoClips = new Map(); // event_id → 클립 | null(없음)
+  const demoLoading = new Map(); // event_id → Promise
 
   function loadIndex() {
     if (!indexPromise) {
       indexPromise = fetch(INDEX_URL)
         .then((response) => (response.ok ? response.json() : { clips: [] }))
         .then((index) => index.clips || [])
-        .catch(() => []); // 시연 자료가 없으면 자세 칸을 띄우지 않는다
+        .catch(() => []); // 시연 자료가 없으면 시연 클립도 없다
     }
     return indexPromise;
   }
 
   // 이미 읽었으면 클립(없으면 null), 아직이면 undefined를 돌려주고 읽기를 시작한다. 다 읽으면 onReady를 부른다
-  function request(eventId, onReady) {
-    if (clips.has(eventId)) return clips.get(eventId);
-    if (!loading.has(eventId)) {
+  function demoClip(eventId, onReady) {
+    if (demoClips.has(eventId)) return demoClips.get(eventId);
+    if (!demoLoading.has(eventId)) {
       const job = loadIndex()
         .then((entries) => {
           const entry = entries.find((e) => e.event_id === eventId || (e.event_id_prefix && eventId.startsWith(e.event_id_prefix)));
           if (!entry) return null;
-          return fetch(`demo/pose/${entry.file}`).then((response) => (response.ok ? response.json() : null));
+          return fetch(`demo/pose/${entry.file}?v=hand-zone`).then((response) => (response.ok ? response.json() : null));
         })
         .then((clip) => (clip && clip.format === FORMAT ? clip : null))
         .catch(() => null)
         .then((clip) => {
-          clips.set(eventId, clip);
-          loading.delete(eventId);
+          demoClips.set(eventId, clip);
+          demoLoading.delete(eventId);
         });
-      loading.set(eventId, job);
+      demoLoading.set(eventId, job);
     }
-    loading.get(eventId).then(onReady);
+    demoLoading.get(eventId).then(onReady);
     return undefined;
+  }
+
+  // 서버 클립: 경보마다 { clip | null, reason, version }. 사건이 끝나고 뒤쪽 30초가 쌓일 때까지는 clip.complete가 false라서
+  // 몇 번 다시 받는다. version은 클립 내용이 바뀔 때만 올라간다 (재생기를 새로 만들지 판단하는 데 쓴다)
+  const serverClips = new Map();
+  const serverLoading = new Map();
+
+  function loadServerClip(alert, onReady, tries) {
+    const id = alert.alert_id;
+    const recent = Date.now() - new Date(alert.updated_at).getTime() < RECENT_MS;
+    return fetch(`/api/v1/alerts/${id}/pose`)
+      .then(async (response) => {
+        if (response.ok) {
+          const clip = await response.json();
+          return { clip: clip.format === FORMAT ? clip : null, reason: "" };
+        }
+        let reason = "";
+        try {
+          reason = (await response.json()).detail || "";
+        } catch {
+          // 본문이 JSON이 아니면 이유 없이 넘어간다
+        }
+        return { clip: null, reason };
+      })
+      .catch(() => ({ clip: null, reason: "" }))
+      .then((result) => {
+        const before = serverClips.get(id);
+        const same = before && Boolean(before.clip) === Boolean(result.clip)
+          && before.clip?.frames.length === result.clip?.frames.length && before.clip?.complete === result.clip?.complete;
+        const entry = { ...result, version: same ? before.version : (before ? before.version + 1 : 1) };
+        serverClips.set(id, entry);
+        const unfinished = entry.clip ? entry.clip.complete === false : recent && !entry.reason.includes("꺼져");
+        if (unfinished && tries < MAX_RETRIES) setTimeout(() => loadServerClip(alert, onReady, tries + 1), RETRY_MS);
+        if (!same && tries > 0) onReady();
+        return entry;
+      });
+  }
+
+  function serverEntry(alert, onReady) {
+    const id = alert.alert_id;
+    if (serverClips.has(id)) return serverClips.get(id);
+    if (!serverLoading.has(id)) {
+      serverLoading.set(id, loadServerClip(alert, onReady, 0).then(() => serverLoading.delete(id)));
+    }
+    serverLoading.get(id).then(onReady);
+    return undefined;
+  }
+
+  // 자세 프로그램 상태 (3초 동안은 같은 값을 쓴다)
+  let status = null; // { value, at }
+  let statusLoading = null;
+
+  function statusEntry(onReady) {
+    if (status && Date.now() - status.at < STATUS_TTL_MS) return status.value;
+    if (!statusLoading) {
+      statusLoading = RaFi.api.getPoseStatus()
+        .catch(() => ({ enabled: false }))
+        .then((value) => {
+          status = { value, at: Date.now() };
+          statusLoading = null;
+        });
+    }
+    if (status) return status.value; // 새로 읽는 동안은 이전 값을 쓴다
+    statusLoading.then(onReady);
+    return undefined;
+  }
+
+  // 클립이 없을 때 보여 줄 문구. "준비 중"은 처음 관측을 모으는 중일 때만이다
+  // (사람이 없어서 자세가 안 나오는 것은 정상이라 준비 중이 아니다)
+  function noticeText(value) {
+    if (!value.connected || !value.fresh) {
+      return { title: "자세 신호 없음", text: "자세 프로그램이 연결되어 있지 않거나 레이더 점이 들어오지 않습니다. 이 경보의 자세는 기록되지 않았을 수 있습니다." };
+    }
+    if (value.state === "warming_up" || value.state === "reacquiring") {
+      return { title: "자세 준비 중", text: "자세 프로그램이 사람을 찾는 중입니다. 잠시 뒤 다시 열어 주세요." };
+    }
+    return { title: "자세 기록 없음", text: "이 경보 구간에는 저장된 자세가 없습니다." };
+  }
+
+  // 경보 하나에 보여 줄 것을 정한다.
+  //   { kind: "clip", clip, key, version, demo? } | { kind: "notice", title, text } | null(아무것도 안 띄움) | undefined(읽는 중)
+  function request(alert, onReady) {
+    if (!alert.evidence.some((e) => e.source === "radar")) return null; // RF만 반응한 경보는 자세가 없다
+    const server = serverEntry(alert, onReady);
+    if (server === undefined) return undefined;
+    if (server.clip) return { kind: "clip", clip: server.clip, key: `server-${alert.alert_id}`, version: server.version };
+
+    if (RaFi.store.state.demo.enabled) {
+      const group = RaFi.dom.groupEvidence(alert.evidence).find((g) => g.source === "radar" && g.eventId);
+      const clip = group ? demoClip(group.eventId, onReady) : null;
+      if (clip === undefined) return undefined;
+      if (clip) return { kind: "clip", clip, key: `demo-${group.eventId}`, version: 0, demo: true };
+    }
+
+    const value = statusEntry(onReady);
+    if (value === undefined) return undefined;
+    if (!value.enabled) return null; // 자세 연동을 안 쓰는 설치에서는 자세 칸을 띄우지 않는다
+    return { kind: "notice", ...noticeText(value) };
+  }
+
+  function createNotice({ title, text }) {
+    const node = element("section", "panel pose pose-notice");
+    const head = element("div", "panel-head");
+    head.append(element("h2", "", "자세 다시 보기"));
+    node.append(head, element("p", "", title), element("p", "muted small", text));
+    node.querySelector("p").className = "pose-notice-title";
+    return node;
   }
 
   // ---------- 재생기 ----------
 
-  function createPlayer(clip) {
-    const frames = clip.frames;
-    const text = SOURCE_TEXT[clip.source] || SOURCE_TEXT.radar_estimate;
-    let event = null; // { base, start, end, updates: [{t, reasons}], label }
-    let index = 0;
-    let clipTime = frames[0][0];
-    let playing = false;
-    let speed = 1;
-    let lastWall = null;
-    let timelineHead = null;
-    let timelineAxis = null;
-
-    // ----- 틀 -----
+  function createPlayer(clip, options = {}) {
+    // 원본은 보존한다. 80ms 이내 이웃만 사용해 양자화 떨림을 완화한다.
+    // 누락 장면이나 긴 공백을 가로질러 자세를 만들어내지 않는다.
+    const frames = clip.frames.map((frame, i, source) => {
+      if (!frame[1] || clip.presmoothed) return frame;
+      const neighbours = [source[i - 1], frame, source[i + 1]];
+      const xyz = frame[1].map((value, j) => {
+        let sum = value * 2, weight = 2;
+        for (const other of [neighbours[0], neighbours[2]]) {
+          if (!other?.[1] || Math.abs(other[0] - frame[0]) > 80) continue;
+          sum += other[1][j];
+          weight += 1;
+        }
+        return sum / weight;
+      });
+      return [frame[0], xyz, frame[2]];
+    });
+    let event = null, index = 0, clipTime = frames[0][0];
+    let playing = false, animation = null, lastWall = null;
+    let timelineHead = null, timelineAxis = null;
     const node = element("section", "panel pose");
-    const titleId = `pose-title-${Math.random().toString(36).slice(2, 8)}`;
-    node.setAttribute("aria-labelledby", titleId);
     const head = element("div", "panel-head");
-    const title = element("div", "pose-title");
-    const h2 = element("h2", "", "자세 다시 보기");
-    h2.id = titleId;
-    title.append(h2, element("span", `tag pose-source ${clip.source}`, text.tag));
-    const scope = element("span", "muted small-text");
-    head.append(title, scope);
-
-    const body = element("div", "pose-body");
-    const views = [
-      { name: "앞에서", axis: 0 },
-      { name: "옆에서", axis: 2 },
-    ].map((view) => {
-      const figure = element("figure", "pose-view");
-      const svg = svgElement("svg", { viewBox: "-75 -110 150 210", preserveAspectRatio: "xMidYMid meet", role: "img" });
-      svg.setAttribute("aria-label", `${view.name} 본 자세`);
-      svg.append(
-        svgElement("line", { class: "pose-floor", x1: -75, x2: 75, y1: FLOOR, y2: FLOOR }),
-        Object.assign(svgElement("text", { class: "pose-floor-label", x: -73, y: FLOOR + 8 }), { textContent: "바닥 (발 기준)" }),
-      );
-      const layer = svgElement("g");
-      const missing = Object.assign(svgElement("text", { class: "pose-missing", x: 0, y: 0, "text-anchor": "middle" }), {
-        textContent: "이 장면은 자세를 찾지 못했습니다",
-      });
-      svg.append(layer, missing);
-      figure.append(element("figcaption", "pose-view-name", view.name), svg);
-      body.append(figure);
-      return { ...view, layer, missing };
-    });
-
-    const info = element("dl", "pose-info");
-    const clockValue = infoRow(info, "이 장면의 시각", "pose-clock");
-    const stateValue = infoRow(info, "행동 감지 판단");
-    const reasonsLabel = element("dt", "", "이 시점까지의 판단 근거");
-    const reasonsWhen = element("span", "pose-when");
-    reasonsLabel.append(" ", reasonsWhen);
-    const reasonsList = element("ul", "pose-reasons");
-    const reasonsDd = element("dd");
-    reasonsDd.append(reasonsList);
-    const reasonsRow = element("div");
-    reasonsRow.append(reasonsLabel, reasonsDd);
-    info.append(reasonsRow);
-    const hasConfidence = frames.some((f) => f[2]);
-    const weakValue = hasConfidence ? infoRow(info, "확신 낮은 관절") : null;
-    body.append(info);
-
-    const legend = element("div", "pose-legend");
-    legend.setAttribute("aria-hidden", "true");
-    legend.append(legendItem("pose-key-bone", "관절 연결"));
-    if (hasConfidence) legend.append(legendItem("pose-key-weak", "확신 낮음"));
-    legend.append(legendItem("pose-key-hand", "손"), legendItem("pose-key-trail", "최근 1초 손 궤적"));
-
-    // ----- 재생 막대 -----
-    const controls = element("div", "pose-controls");
-    const buttons = element("div", "pose-buttons");
-    const toStart = button("⏮", "처음으로");
-    const prev = button("◀", "이전 장면");
-    const play = button("▶ 재생", "재생", "pose-play");
-    const next = button("▶", "다음 장면");
-    const toEvent = button("사건 시작으로");
-    buttons.append(toStart, prev, play, next, toEvent);
-    const speedGroup = element("div", "segmented");
-    speedGroup.setAttribute("role", "group");
-    speedGroup.setAttribute("aria-label", "재생 속도");
-    const speedButtons = [0.5, 1, 2].map((value) => {
-      const b = button(`${value}×`);
-      b.setAttribute("aria-pressed", String(value === speed));
-      b.addEventListener("click", () => {
-        speed = value;
-        for (const other of speedButtons) other.setAttribute("aria-pressed", String(other === b));
-      });
-      speedGroup.append(b);
-      return b;
-    });
-    const time = element("span", "pose-time");
-    controls.append(buttons, speedGroup, time);
-
-    const scrub = element("div", "pose-scrub");
-    const marks = element("div", "pose-scrub-marks");
-    const playhead = element("div", "pose-scrub-head");
-    const range = element("input");
-    range.type = "range";
-    range.min = "0";
-    range.max = String(frames.length - 1);
-    range.step = "1";
-    range.setAttribute("aria-label", "재생 위치");
-    scrub.append(element("div", "pose-scrub-track"), marks, playhead, range);
-    const axis = element("div", "pose-scrub-axis");
-    const help = element(
-      "p",
-      "muted small",
-      "띠는 수상한 행동이 감지된 구간, 눈금은 2초마다 새로 감지한 시각입니다. 위의 시간 흐름 막대에도 지금 위치가 세로선으로 보입니다. 스페이스로 재생·일시정지, 막대에 초점을 두고 ←·→로 한 장면씩 넘깁니다.",
-    );
-
-    node.append(head, element("p", "muted small-text pose-note", text.note), body, legend, controls, scrub, axis, help);
-
-    // ----- 동작 -----
-    toStart.addEventListener("click", () => { pause(); show(0); });
-    prev.addEventListener("click", () => { pause(); show(Math.max(0, index - 1)); });
-    next.addEventListener("click", () => { pause(); show(Math.min(frames.length - 1, index + 1)); });
-    toEvent.addEventListener("click", () => { pause(); show(eventFrame()); });
+    head.append(element("h2", "", "자세 다시 보기"));
+    if (options.demo) head.append(element("span", "tag", "시연용 녹화"));
+    const play = element("button", "pose-play", "▶ 재생");
+    play.type = "button";
+    play.setAttribute("aria-label", "재생");
+    head.append(play);
+    const stage = element("div", "stage pose-stage");
+    const viewer = RaFi.room3d.create(stage);
+    node.append(head, stage);
+    // 어떤 자세인지 밝힌다: 시연 녹화, 또는 레이더 추정(한계 포함). 뒤쪽을 아직 모으는 중이면 그것도 알린다
+    const notes = [];
+    if (options.demo) notes.push("시연용 녹화입니다. 실제 경보의 자세가 아닙니다.");
+    else if (clip.source === "radar_estimate") notes.push("레이더로 추정한 자세입니다. 팔 위치는 오차가 크고(손목 약 21cm), 칸 안의 실제 위치는 아닙니다.");
+    if (clip.complete === false) notes.push("사건 앞뒤 구간을 아직 모으는 중입니다. 잠시 뒤 자동으로 갱신됩니다.");
+    for (const text of notes) node.append(element("p", "muted small pose-note", text));
     play.addEventListener("click", () => {
       if (!playing && index >= frames.length - 1) show(0);
       setPlaying(!playing);
     });
-    range.addEventListener("input", () => { pause(); show(Number(range.value)); });
-    node.addEventListener("keydown", (e) => {
-      if (e.key === " " && e.target.tagName !== "BUTTON") {
-        e.preventDefault();
-        play.click();
-      }
-    });
-
-    function pause() {
-      if (playing) setPlaying(false);
-    }
-
     function setPlaying(on) {
+      if (animation !== null) cancelAnimationFrame(animation);
+      animation = null;
       playing = on;
+      lastWall = null;
       play.textContent = on ? "❚❚ 일시정지" : "▶ 재생";
       play.setAttribute("aria-label", on ? "일시정지" : "재생");
-      lastWall = null;
-      if (on) requestAnimationFrame(loop);
+      if (on) animation = requestAnimationFrame(loop);
     }
-
     function loop(wall) {
       if (!playing) return;
       if (lastWall !== null) {
-        const t = clipTime + (wall - lastWall) * speed;
+        const t = clipTime + wall - lastWall;
         if (t >= frames.at(-1)[0]) {
           show(frames.length - 1);
           setPlaying(false);
@@ -221,12 +235,10 @@
         show(frameAt(t), t);
       }
       lastWall = wall;
-      requestAnimationFrame(loop);
+      animation = requestAnimationFrame(loop);
     }
-
     function frameAt(t) {
-      let lo = 0;
-      let hi = frames.length - 1;
+      let lo = 0, hi = frames.length - 1;
       while (lo < hi) {
         const mid = (lo + hi + 1) >> 1;
         if (frames[mid][0] <= t) lo = mid;
@@ -234,201 +246,125 @@
       }
       return lo;
     }
-
-    function eventFrame() {
-      if (!event) return 0;
-      const i = frameAt(event.start);
-      return frames[i][0] < event.start && i < frames.length - 1 ? i + 1 : i;
-    }
-
     function show(i, t = frames[i][0]) {
       index = i;
       clipTime = t;
-      range.value = String(i);
-      range.setAttribute("aria-valuetext", event ? `${clockTenths(event.base + t)}` : `${(t / 1000).toFixed(1)}초`);
-      draw(i, t);
-      describe(i, t);
-    }
-
-    // ----- 그리기 -----
-    function joints(i) {
-      const [, flat, valid] = frames[i];
-      if (!flat) return null;
-      const pts = [];
-      for (let j = 0; j < flat.length / 3; j += 1) pts.push([flat[j * 3], flat[j * 3 + 1], flat[j * 3 + 2]]);
-      const dy = clip.feet ? FLOOR - Math.max(...clip.feet.map((j) => pts[j][1])) : 0;
-      return { pts: pts.map(([x, y, z]) => [x, y + dy, z]), valid: (j) => !valid || valid[j] === "1" };
-    }
-
-    function draw(i, t) {
-      const now = joints(i);
-      for (const view of views) {
-        view.layer.replaceChildren();
-        view.missing.style.display = now ? "none" : "";
-        if (!now) continue;
-        const at = (p) => [p[view.axis], p[1]];
-        for (const hand of clip.hands || []) {
-          let prevPoint = null;
-          for (let k = i; k >= 0 && t - frames[k][0] <= TRAIL_MS; k -= 1) {
-            const past = joints(k);
-            if (!past) break;
-            const p = at(past.pts[hand]);
-            if (prevPoint) {
-              const age = (t - frames[k][0]) / TRAIL_MS;
-              view.layer.append(svgElement("line", {
-                class: "pose-trail", x1: prevPoint[0], y1: prevPoint[1], x2: p[0], y2: p[1],
-                "stroke-opacity": (0.7 * (1 - age)).toFixed(2),
-              }));
-            }
-            prevPoint = p;
-          }
-        }
-        for (const [a, b] of clip.bones) {
-          const pa = at(now.pts[a]);
-          const pb = at(now.pts[b]);
-          const strong = now.valid(a) && now.valid(b);
-          view.layer.append(svgElement("line", { class: strong ? "pose-bone" : "pose-bone weak", x1: pa[0], y1: pa[1], x2: pb[0], y2: pb[1] }));
-        }
-        if (clip.head) {
-          const [l, r] = clip.head.map((j) => at(now.pts[j]));
-          const radius = Math.max(9, Math.hypot(l[0] - r[0], l[1] - r[1]) * 0.75);
-          const strong = clip.head.some((j) => now.valid(j));
-          view.layer.append(svgElement("circle", { class: strong ? "pose-head" : "pose-head weak", cx: (l[0] + r[0]) / 2, cy: (l[1] + r[1]) / 2, r: radius }));
-        }
-        for (const j of clip.hand_detail || []) {
-          const p = at(now.pts[j]);
-          view.layer.append(svgElement("circle", { class: "pose-hand", cx: p[0], cy: p[1], r: 1.4 }));
-        }
-        for (const j of clip.hands || []) {
-          const p = at(now.pts[j]);
-          view.layer.append(
-            svgElement("circle", { class: "pose-hand", cx: p[0], cy: p[1], r: 3 }),
-            svgElement("circle", { class: "pose-hand-ring", cx: p[0], cy: p[1], r: 6 }),
-          );
-        }
+      const current = frames[i], next = frames[i + 1];
+      let frame = current;
+      if (current[1] && next?.[1] && next[0] > current[0] && next[0] - current[0] <= 150) {
+        const alpha = Math.max(0, Math.min(1, (t - current[0]) / (next[0] - current[0])));
+        const confidence = current[2] && next[2]
+          ? [...current[2]].map((v, j) => v === "1" && next[2][j] === "1" ? "1" : "0").join("") : current[2];
+        frame = [t, current[1].map((v, j) => v + (next[1][j] - v) * alpha), confidence];
       }
-      if (weakValue) {
-        const count = now ? clip.joints.length - clip.joints.filter((_, j) => now.valid(j)).length : null;
-        weakValue.textContent = count === null ? "-" : `${clip.joints.length}개 중 ${count}개`;
-      }
+      viewer.setPose(clip, frame);
+      describe();
     }
-
-    // ----- 오른쪽 설명과 막대 위치 -----
-    function describe(i, t) {
-      time.textContent = `${seconds(t)} / ${seconds(clip.duration_ms)}`;
-      playhead.style.left = percent(t);
-      if (!event) return;
-      clockValue.textContent = clockTenths(event.base + t);
-      const inside = t >= event.start && t <= event.end;
-      stateValue.className = `pose-state ${inside ? "in" : "out"}`;
-      stateValue.textContent = inside ? `${event.label} 진행 중` : t < event.start ? "사건 전" : "사건 끝난 뒤";
-      const last = event.updates.filter((u) => u.t <= t).at(-1);
-      reasonsList.replaceChildren(...(last ? last.reasons : ["아직 판단 전"]).map((r) => element("li", "", r)));
-      reasonsWhen.textContent = last ? `(${clock(new Date(event.base + last.t).toISOString())} 갱신 기준)` : "";
-      if (timelineHead && timelineAxis) {
-        const absolute = event.base + t;
-        const { t0, t1 } = timelineAxis;
-        timelineHead.hidden = absolute < t0 || absolute > t1;
-        timelineHead.style.left = `${(((absolute - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
-      }
+    function describe() {
+      if (!event || !timelineHead || !timelineAxis) return;
+      const absolute = event.base + clipTime;
+      const { t0, t1 } = timelineAxis;
+      timelineHead.hidden = absolute < t0 || absolute > t1;
+      timelineHead.style.left = `${((absolute - t0) / (t1 - t0)) * 100}%`;
     }
-
-    const percent = (t) => `${((t / clip.duration_ms) * 100).toFixed(3)}%`;
-
-    // 경보가 갱신될 때마다 부른다 (사건 끝 시각·갱신 목록이 늘어난다)
-    function setEvent(group) {
+    function setEvent(group, room, roi, grade) {
       const start = new Date(group.start).getTime();
       const base = clip.start ? new Date(clip.start).getTime() : start - clip.event_offset_ms;
-      const updates = [group.latest, ...group.history]
-        .map((e) => ({ t: new Date(e.event_end).getTime() - base, reasons: e.reasons }))
-        .sort((a, b) => a.t - b.t);
       const first = !event;
-      const label = group.label === "수상한 행동" ? "수상한 행동 감지" : group.label; // 사건이 하나면 번호가 없다
-      event = { base, start: start - base, end: new Date(group.end).getTime() - base, updates, label };
+      event = { base, start: start - base };
+      viewer.setScene({ room, grades: new Map(roi ? [[roi, grade]] : []), selected: null,
+        layers: { fixtures: true, zones: false, sensor: true } });
+      show(first ? frameAt(event.start) : index, first ? undefined : clipTime);
+    }
+    return {
+      node, setEvent,
+      bindTimeline(track, t0, t1) {
+        timelineHead = element("span", "timeline-head");
+        timelineAxis = { t0, t1 };
+        track.append(timelineHead);
+        describe();
+      },
+      stop: () => setPlaying(false),
+    };
+  }
+  // ---------- 실시간 자세 ----------
+  // 서버가 초당 최대 10번 보내는 pose.frame을 그린다 (store.subscribePose). 칸 안의 실제 위치는 없어서
+  // 클립 재생과 같은 참조 위치에 둔다. 프레임이 2초 넘게 안 오면 몸을 지우고 "신호 없음"을 보인다.
+  const LIVE_STALE_MS = 2000;
+  const LIVE_CLIP = {
+    format: FORMAT, source: "radar_estimate", frame: "pelvis", units: "cm", presmoothed: true, display_head: "torso-derived",
+    joints: ["left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist",
+      "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle"],
+    bones: [[0, 1], [0, 2], [2, 4], [1, 3], [3, 5], [0, 6], [1, 7], [6, 7], [6, 8], [8, 10], [7, 9], [9, 11]],
+    hands: [4, 5], feet: [10, 11],
+  };
+  const LIVE_STATE = { tracking_gap: "추적할 사람 없음", warming_up: "준비 중", reacquiring: "다시 찾는 중" };
 
-      const before = Math.max(0, Math.round(event.start / 1000));
-      scope.textContent = `${label} · 사건 ${before}초 전부터`;
-      marks.replaceChildren();
-      const band = element("div", "pose-scrub-event");
-      band.style.left = percent(Math.max(0, event.start));
-      band.style.width = `calc(${percent(Math.min(clip.duration_ms, event.end))} - ${percent(Math.max(0, event.start))})`;
-      band.title = `${label} ${clock(group.start)}~${clock(group.end)}`;
-      marks.append(band);
-      for (const u of updates) {
-        if (u.t < 0 || u.t > clip.duration_ms) continue;
-        const tick = element("span", "pose-scrub-tick");
-        tick.style.left = percent(u.t);
-        tick.title = `갱신 ${clock(new Date(base + u.t).toISOString())}`;
-        marks.append(tick);
+  function createLive(title = "실시간 자세", extraNote = "") {
+    const node = element("section", "panel pose pose-live");
+    const head = element("div", "panel-head");
+    const chip = element("span", "chip bad");
+    head.append(element("h2", "", title), chip);
+    const stage = element("div", "stage pose-stage");
+    const viewer = RaFi.room3d.create(stage);
+    node.append(head, stage, element("p", "muted small pose-note",
+      "레이더로 추정한 실시간 자세입니다. 팔 위치는 오차가 크고(손목 약 21cm), 칸 안의 실제 위치는 아닙니다. 경보 판단은 이 자세와 별개로 규칙이 합니다."));
+    if (extraNote) node.append(element("p", "muted small pose-note", extraNote));
+    let lastAt = 0, cleared = true, label = "";
+
+    function setChip(ok, text) {
+      if (label === `${ok}|${text}`) return;
+      label = `${ok}|${text}`;
+      chip.className = `chip ${ok ? "ok" : "bad"}`;
+      chip.replaceChildren(element("span", "dot"), text);
+    }
+    function show({ frame, at }) {
+      lastAt = at;
+      const joints = frame.joints_cm;
+      if (!joints && cleared) {
+        // 이미 지워져 있으면 다시 그리지 않는다
+      } else {
+        viewer.setPose(LIVE_CLIP, [0, joints || null, joints ? frame.valid : null]);
+        cleared = !joints;
       }
-      if (updates.length && updates[0].t >= 0 && updates[0].t <= clip.duration_ms) {
-        const mark = element("span", "pose-scrub-mark", "첫 판단");
-        mark.style.left = percent(updates[0].t);
-        marks.append(mark);
+      setChip(true, joints ? "자세 수신 중" : LIVE_STATE[frame.state] || "자세 없음");
+    }
+    function check() {
+      if (!node.isConnected || Date.now() - lastAt <= LIVE_STALE_MS) return;
+      if (!cleared) {
+        viewer.setPose(LIVE_CLIP, [0, null, null]);
+        cleared = true;
       }
-      axis.replaceChildren();
-      const step = clip.duration_ms > 40000 ? 10000 : 5000;
-      for (let t = 0; t < clip.duration_ms - step / 2; t += step) axis.append(axisLabel(t));
-      axis.append(axisLabel(clip.duration_ms));
-
-      if (first) show(eventFrame());
-      else describe(index, clipTime);
+      setChip(false, lastAt ? "신호 없음" : "신호 기다리는 중");
     }
 
-    function axisLabel(t) {
-      const label = element("span", "", clock(new Date(event.base + t).toISOString()));
-      label.style.left = percent(t);
-      return label;
-    }
-
-    // 시간 흐름 막대(경보 상세 위쪽)에 지금 위치를 같이 보인다. 상세를 다시 그릴 때마다 다시 붙인다
-    function bindTimeline(track, t0, t1) {
-      timelineHead = element("span", "timeline-head");
-      timelineAxis = { t0, t1 };
-      track.append(timelineHead);
-      describe(index, clipTime);
-    }
-
+    setChip(false, "신호 기다리는 중");
+    const unsubscribe = RaFi.store.subscribePose((entry) => {
+      if (node.isConnected) show(entry); // 화면에서 떨어져 있으면 그리지 않는다
+    });
+    const timer = setInterval(check, 1000);
+    const last = RaFi.store.state.pose;
+    if (last && Date.now() - last.at <= LIVE_STALE_MS) show(last);
     return {
       node,
-      setEvent,
-      bindTimeline,
-      stop: () => pause(),
+      setRoom(room, roi, grade) {
+        if (!room) return;
+        viewer.setScene({ room, grades: new Map(roi ? [[roi, grade]] : []), selected: null,
+          layers: { fixtures: true, zones: false, sensor: true } });
+      },
+      stop() {
+        unsubscribe();
+        clearInterval(timer);
+      },
     };
   }
 
-  // ---------- 작은 도우미 ----------
-
-  function infoRow(list, label, className = "") {
-    const row = element("div");
-    const value = element("dd", className, "-");
-    row.append(element("dt", "", label), value);
-    list.append(row);
-    return value;
+  // 진행 중인 레이더 경보에서 실시간 자세를 보여 줄지. 자세 연동이 꺼져 있으면 false (읽는 중이면 다 읽은 뒤 onReady)
+  function wantsLive(alert, onReady) {
+    if (!RaFi.store.isOngoing(alert.alert_id) || !alert.evidence.some((e) => e.source === "radar")) return false;
+    const value = statusEntry(onReady);
+    return Boolean(value && value.enabled);
   }
 
-  function legendItem(className, label) {
-    const item = element("span");
-    item.append(element("i", `pose-key ${className}`), label);
-    return item;
-  }
-
-  function button(label, ariaLabel, className = "") {
-    const node = element("button", className, label);
-    node.type = "button";
-    if (ariaLabel) node.setAttribute("aria-label", ariaLabel);
-    return node;
-  }
-
-  function clockTenths(ms) {
-    const date = new Date(ms);
-    return `${clock(date.toISOString())}.${Math.floor(date.getMilliseconds() / 100)}`;
-  }
-
-  function seconds(ms) {
-    const s = Math.max(0, ms) / 1000;
-    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
-  }
-
-  RaFi.pose = { request, createPlayer };
+  RaFi.pose = { request, createPlayer, createNotice, createLive, wantsLive };
 })((window.RaFi = window.RaFi || {}));

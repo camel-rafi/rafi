@@ -5,15 +5,16 @@
   "use strict";
 
   const { element, link, clock, dateTime, where, gradeBadge, evidenceList, groupEvidence, eventSpan, latestRadarGroup, ongoingTag, ackControls } = RaFi.dom;
-  const { store, plan, pose } = RaFi;
+  const { store, pose } = RaFi;
 
   function mount(root, [idText]) {
     const alertId = Number(idText);
     let lastSig = null;
     // 2초마다 다시 그려도 "이전 갱신"을 펼친 상태가 사건별로 유지되도록 화면이 기억한다
     const view = { openHistory: new Set() };
-    // 자세 재생기는 사건(event_id)마다 한 번 만들고, 다시 그릴 때 같은 것을 옮겨 붙인다 (재생 위치 유지)
+    // 자세 재생기는 클립마다 한 번 만들고, 다시 그릴 때 같은 것을 옮겨 붙인다 (재생 위치 유지)
     const players = new Map();
+    const live = { current: null }; // 진행 중인 경보의 실시간 자세 (사건이 끝나면 치운다)
     const redraw = () => {
       lastSig = null;
       update({ kind: "all" });
@@ -26,7 +27,7 @@
       const { state } = store;
       const alert = state.alerts.get(alertId);
       const sig = alert
-        ? `${alert.updated_at}|${alert.status}|${state.acking.get(alertId) || ""}|${state.room ? 1 : 0}|${store.isOngoing(alertId)}`
+        ? `${alert.updated_at}|${alert.status}|${state.acking.get(alertId) || ""}|${state.room ? 1 : 0}|${store.isOngoing(alertId)}|${state.demo.enabled}`
         : `missing|${state.loaded}`;
       if (sig === lastSig) return; // 다른 경보의 갱신이나 같은 내용이면 다시 그리지 않는다
       lastSig = sig;
@@ -41,15 +42,14 @@
         root.replaceChildren(...missing(alertId, state.loaded));
         return;
       }
-      const { nodes, drawLater } = render(alert, view);
-      const poses = posePanels(alert, players, redraw);
+      const nodes = render(alert, view);
+      const poses = posePanels(alert, players, live, redraw);
       // 재생기 단추에 초점이 있었으면 옮겨 붙인 뒤 되돌린다
       const focused = poses.some((p) => p.node.contains(document.activeElement)) ? document.activeElement : null;
       nodes.splice(3, 0, ...poses.map((p) => p.node)); // 시간 흐름 바로 아래
       root.replaceChildren(...nodes);
       if (focused) focused.focus();
       bindTimeline(root, poses);
-      if (drawLater) drawLater(); // 화면에 붙은 뒤라야 평면도가 글자 크기를 잴 수 있다
     }
 
     update({ kind: "all" });
@@ -57,22 +57,55 @@
       update,
       unmount() {
         for (const player of players.values()) player.stop();
+        if (live.current) live.current.stop();
       },
     };
   }
 
-  // 자세 클립이 있는 레이더 사건마다 재생기. 클립을 아직 읽는 중이면 다 읽은 뒤 다시 그린다
-  function posePanels(alert, players, redraw) {
+  // 경보의 자세 칸: 클립이 있으면 재생기, 없으면 이유 문구 (js/views/pose.js가 정한다).
+  // 클립을 아직 읽는 중이면 다 읽은 뒤 다시 그린다. 클립 내용이 바뀌면(뒤쪽 구간이 더 쌓임) 재생기를 새로 만든다
+  function posePanels(alert, players, live, redraw) {
     const panels = [];
-    for (const group of groupEvidence(alert.evidence)) {
-      if (group.source !== "radar" || !group.eventId) continue;
-      const clip = pose.request(group.eventId, redraw);
-      if (!clip) continue;
-      if (!players.has(group.eventId)) players.set(group.eventId, pose.createPlayer(clip));
-      const player = players.get(group.eventId);
-      player.setEvent(group);
-      panels.push({ group, node: player.node, player });
+    // 자세 칸은 하나다. 사건이 진행 중이고 자세 연동이 켜져 있으면 실시간 자세,
+    // 사건이 끝나면 같은 자리가 다시 보기(클립)로 바뀐다. 진행 중에는 클립을 읽지 않는다
+    if (pose.wantsLive(alert, redraw)) {
+      if (!live.current) {
+        live.current = pose.createLive("지금 자세 (실시간)",
+          "사건이 끝나면 이 자리가 자세 다시 보기로 바뀝니다.");
+      }
+      live.current.setRoom(store.state.room, alert.roi, alert.grade);
+      panels.push({ group: null, node: live.current.node, player: null });
+      return panels;
     }
+
+    const result = pose.request(alert, redraw);
+    if (result === undefined && live.current) {
+      // 사건이 막 끝나 클립을 읽는 중에는 실시간 칸을 그대로 두고, 다 읽으면 바꾼다
+      panels.push({ group: null, node: live.current.node, player: null });
+      return panels;
+    }
+    if (live.current) {
+      live.current.stop();
+      live.current = null;
+    }
+    if (!result) return panels;
+    const group = groupEvidence(alert.evidence).find((g) => g.source === "radar");
+    if (result.kind === "notice") {
+      for (const player of players.values()) player.stop();
+      players.clear();
+      panels.push({ group, node: pose.createNotice(result), player: null });
+      return panels;
+    }
+    const key = `${result.key}|${result.version}`;
+    for (const [other, player] of players) {
+      if (other === key) continue;
+      player.stop();
+      players.delete(other);
+    }
+    if (!players.has(key)) players.set(key, pose.createPlayer(result.clip, { demo: result.demo }));
+    const player = players.get(key);
+    player.setEvent(group, store.state.room, alert.roi, alert.grade);
+    panels.push({ group, node: player.node, player });
     return panels;
   }
 
@@ -80,6 +113,7 @@
     const panel = root.querySelector(".timeline");
     if (!panel) return;
     for (const { group, player } of poses) {
+      if (!player) continue;
       const track = panel.querySelector(`.timeline-track[data-key="${CSS.escape(group.key)}"]`);
       if (track) player.bindTimeline(track, Number(panel.dataset.t0), Number(panel.dataset.t1));
     }
@@ -114,26 +148,7 @@
       evidenceList(alert, { history: true, openHistory: view.openHistory }),
     );
 
-    const planPanel = element("section", "panel");
-    const planHead = element("div", "panel-head");
-    planHead.append(element("h2", "", "위치"));
-    if (alert.roi) planHead.append(link(`#/space/${alert.roi}`, "more", "3D로 보기 →"));
-    planPanel.append(planHead);
-    let drawLater = null;
-    if (state.room) {
-      const svg = plan.createSvg("경보 위치 평면도");
-      planPanel.append(svg);
-      // 그리기는 화면에 붙은 뒤로 미룬다. 구역 이름 자리를 getBBox()로 재는데
-      // 문서에 없는 요소는 크기가 0으로 나와 위치 보정이 건너뛰어진다
-      drawLater = () =>
-        plan.drawPlan(svg, state.room, alert.roi ? new Map([[alert.roi, alert.grade]]) : new Map());
-      if (alert.roi) planPanel.append(plan.legend());
-      if (!alert.roi) planPanel.append(element("p", "muted small", "카메라 전파만 감지되어 위치를 알 수 없습니다."));
-    }
-
-    const layout = element("div", "layout");
-    layout.append(evidencePanel, planPanel);
-    return { nodes: [crumbs, head, timeline(alert, store.isOngoing(alert.alert_id)), layout], drawLater };
+    return [crumbs, head, timeline(alert, store.isOngoing(alert.alert_id)), evidencePanel];
   }
 
   // 시간 흐름: 판단 근거의 사건 묶음마다 한 줄 (레이더 사건, RF 판단).
@@ -188,7 +203,6 @@
     panel.append(
       rows,
       axisRow,
-      element("p", "muted small", "주황은 수상한 행동이 감지된 구간(눈금은 2초마다 새로 감지한 시각), 파랑은 카메라 전파가 감지된 구간입니다. 막대에 마우스를 올리면 구간이 보입니다."),
     );
     return panel;
   }

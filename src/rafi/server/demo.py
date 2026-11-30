@@ -12,7 +12,7 @@ from typing import Literal
 
 import httpx
 
-from rafi.common.messages import Model
+from rafi.common.messages import Envelope, Model
 from rafi.sim.scenarios import SCENARIOS, Clock, Simulator
 from rafi.sim.sender import Sender, http_sender
 
@@ -25,6 +25,13 @@ DEFAULT_SERVER = "http://127.0.0.1:8000"
 class DemoState(Model):
     enabled: bool
     running: DemoKind | None = None  # 지금 돌고 있는 시나리오. 한 번에 하나만 돈다
+
+
+class DemoUpdatedMessage(Envelope):
+    """시연 모드를 켜고 끌 때 열린 대시보드 모두에 알린다 (장비 화면은 시연 모드에서만 보인다)."""
+
+    type: Literal["demo.updated"]
+    payload: DemoState
 
 
 class DemoToggle(Model):

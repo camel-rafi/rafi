@@ -11,7 +11,7 @@
 //   js/notify.js   탭 제목의 미확인 수, 새 L2 경보 소리
 //   js/api.js      서버 조회·확인 처리·WebSocket
 //   js/store.js    상태 보관과 변경 알림
-//   js/views/*.js  화면 (home 개요, alerts 경보 목록, detail 경보 상세, space 공간 보기, devices 장비·수신 기록,
+//   js/views/*.js  화면 (home 개요, alerts 경보 목록, detail 경보 상세, devices 장비·수신 기록,
 //                  settings 설정)
 //                  과 그리기 부품 (plan 평면도, room3d 칸 3D)
 //   js/router.js   해시 주소 → 화면
@@ -42,6 +42,10 @@
       store.putOccupancy(message.payload);
     } else if (message.type === "cleaning.updated") {
       store.putCleaning(message.payload);
+    } else if (message.type === "demo.updated") {
+      store.setDemo(message.payload);
+    } else if (message.type === "pose.frame") {
+      store.putPose(message.payload);
     }
   }
 
@@ -70,11 +74,8 @@
       banner.hidden = state.connected;
     }
 
-    if (["all", "devices", "connection"].includes(change.kind)) renderDeviceWarning();
-
-    if (change.kind === "all" && state.room) {
-      document.getElementById("room-name").textContent = `화장실 ${state.room.name}`;
-    }
+    if (["all", "devices", "connection", "prefs"].includes(change.kind)) renderDeviceWarning();
+    if (["all", "prefs"].includes(change.kind)) renderDemoOnly();
 
     // 청소 칩은 지금이 청소 시간대일 때만 보인다. 일정 전체는 설정 화면에서 본다
     if (["all", "cleaning", "tick"].includes(change.kind) && state.room) {
@@ -94,13 +95,12 @@
         const online = Boolean(device && device.online);
         const chip = element("span", `chip ${online ? "ok" : "bad"}`);
         chip.append(element("span", "dot"));
-        chip.append(`${KIND[device ? device.kind : ""] || deviceId} ${online ? "연결" : "끊김"}`);
+        chip.append(KIND[device ? device.kind : ""] || deviceId);
+        chip.append(element("span", "sr-only", online ? " 연결됨" : " 끊김")); // 화면에는 색으로만 보이고, 화면 낭독기에는 글로 읽힌다
         if (device && device.error) chip.title = device.error;
         box.append(chip);
       }
     }
-
-    if (["all", "occupancy", "connection"].includes(change.kind)) renderOccupancy();
 
     if (change.kind === "all" || change.kind === "alert") {
       const count = store.unackedAlerts().length;
@@ -109,18 +109,6 @@
       badge.hidden = count === 0;
       notify.setUnackedCount(count);
     }
-  }
-
-  // 칸 사용 여부 (레이더의 사람 있음 판단). 구역은 쓰지 않는다.
-  // 레이더 정보가 끊겼거나 서버와 끊겼으면 숨긴다. 끊긴 건 장비 칩과 경고 띠가 따로 알린다
-  function renderOccupancy() {
-    const chip = document.getElementById("occupancy");
-    const occupied = store.state.connected ? store.roomOccupied() : null;
-    chip.hidden = occupied === null;
-    if (occupied === null) return;
-    chip.className = `chip occupancy ${occupied ? "in-use" : "vacant"}`;
-    chip.replaceChildren(element("span", "occupancy-mark"), occupied ? "칸 사용 중" : "칸 비어 있음");
-    chip.querySelector(".occupancy-mark").setAttribute("aria-hidden", "true");
   }
 
   // 장비가 끊기면 무엇을 판단하지 못하는지 한 줄로 알린다 (융합 규칙: L2는 레이더와 RF가 모두 있어야 한다).
@@ -146,10 +134,28 @@
     }
     const key = down.size === 2 ? "both" : [...down][0];
     box.hidden = !key;
-    if (key) box.replaceChildren(element("span", "", DOWN_TEXT[key]), link("#/devices", "", "장비 상태 보기 →"));
+    if (!key) return;
+    box.replaceChildren(element("span", "", DOWN_TEXT[key]));
+    // 장비 화면은 설정에서 보이게 했을 때만 있으므로 그때만 바로가기를 붙인다
+    if (store.state.showDevices) box.append(link("#/devices", "", "장비 상태 보기 →"));
   }
 
+  // 장비 화면(장비 ID·수신 기록)은 점검용이라 설정에서 보이게 했을 때만 보인다.
+  // 숨김이면 메뉴에서 빼고, 장비 화면을 보던 중이면 개요로 보낸다
+  function renderDemoOnly() {
+    const enabled = store.state.showDevices;
+    for (const node of document.querySelectorAll("[data-devices-only]")) node.hidden = !enabled;
+    if (!enabled && store.state.loaded && currentRoute === "devices") location.replace("#/");
+  }
+
+  let currentRoute = null;
+
   function setActiveNav(routeName) {
+    currentRoute = routeName;
+    if (routeName === "devices" && store.state.loaded && !store.state.showDevices) {
+      location.replace("#/"); // 주소로 직접 들어와도 설정에서 숨겨 두었으면 보이지 않는다
+      return;
+    }
     for (const navLink of document.querySelectorAll(".nav a")) {
       if (navLink.dataset.route === routeName) navLink.setAttribute("aria-current", "page");
       else navLink.removeAttribute("aria-current");
@@ -164,7 +170,6 @@
       { name: "home", pattern: /^#\/?$/, view: views.home },
       { name: "alerts", pattern: /^#\/alerts\/?$/, view: views.alerts },
       { name: "alerts", pattern: /^#\/alerts\/(\d+)\/?$/, view: views.detail },
-      { name: "space", pattern: /^#\/space(?:\/([\w-]+))?\/?$/, view: views.space },
       { name: "devices", pattern: /^#\/devices\/?$/, view: views.devices },
       { name: "settings", pattern: /^#\/settings\/?$/, view: views.settings },
     ],
@@ -174,14 +179,15 @@
   store.subscribe((change) => {
     renderHeader(change);
     if (change.kind === "occupancy") return; // 사용 여부는 머리글만 쓴다. 화면을 다시 그리지 않는다
+    if ((change.kind === "demo" || change.kind === "prefs") && currentRoute !== "settings") return; // 시연 모드·화면 설정은 머리글과 설정 화면만 쓴다
     screen.update(change);
   });
 
   api.connectLive({
     onOpen: async (ws) => {
       try {
-        const { rooms, devices, alerts, occupancy } = await api.loadSnapshot();
-        store.setSnapshot(rooms, devices, alerts, occupancy);
+        const { rooms, devices, alerts, occupancy, demo } = await api.loadSnapshot();
+        store.setSnapshot(rooms, devices, alerts, occupancy, demo);
         store.setConnected(true);
       } catch (error) {
         console.error(error);

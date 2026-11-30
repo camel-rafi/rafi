@@ -1,6 +1,13 @@
 {
   "note": "자세 다시 보기 시연 자료 목록. 레이더 사건의 event_id가 event_id_prefix로 시작하면 그 클립을 붙인다. 형식: docs/pose-clip.md",
   "clips": [
-    { "event_id_prefix": "radar-1-pose-demo-", "file": "sample-20261116.json" }
+    {
+      "event_id_prefix": "radar-1-pose-demo-radar12-",
+      "file": "radar-20261116-152502.json"
+    },
+    {
+      "event_id_prefix": "radar-1-pose-demo-",
+      "file": "sample-20261116.json"
+    }
   ]
 }
