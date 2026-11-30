@@ -8,6 +8,7 @@ import yaml
 from pydantic import Field, PositiveFloat, PositiveInt, model_validator
 
 from rafi.common.messages import CleaningWindow, CleaningWindows, Model, Source
+from rafi.rf.judge_ws import RoomRule
 
 # 칸 좌표의 원점은 뒷벽·좌측 칸막이·바닥이 만나는 모서리다.
 # x: 좌측 칸막이 → 우측 칸막이, y: 뒷벽 → 문, z: 바닥 → 천장 (단위 cm)
@@ -73,6 +74,13 @@ class DeviceConfig(Model):
     position_cm: Point | None = None  # 평면도 표시용. 모르면 생략한다
 
 
+class RfSensorConfig(Model):
+    """Pi에 꽂힌 ESP 하나. ESP마다 칸이 다를 때만 적는다 (적지 않으면 Pi의 칸을 쓴다)."""
+
+    room: str
+    position_cm: Point | None = None
+
+
 class RoomView(RoomConfig):
     """대시보드용. 칸 설정에 그 칸의 장비와 청소 시간대를 더한다."""
 
@@ -87,6 +95,29 @@ class Config(Model):
     fusion_window_sec: PositiveInt  # 사건 구간 간격이 이 이하면 같은 사건으로 묶는다
     # 설정 파일 값. 관리자가 대시보드에서 바꾸면 서버가 실행 중에 이 값을 바꿔 끼운다 (server/cleaning.py)
     cleaning_windows: CleaningWindows
+    # RF 점수표 파일. 이 설정 파일 기준 상대 경로. 없으면 코드에 있는 ws-v1 기본값을 쓴다
+    rf_ws: str | None = None
+    # Pi device_id → ESP 이름 → 설정. 한 Pi의 ESP들이 여러 칸에 나뉘어 있을 때만 적는다
+    rf_sensors: dict[str, dict[str, RfSensorConfig]] = {}
+    rf_room: RoomRule = RoomRule()  # ESP가 여러 칸에 있을 때 RSSI로 칸을 정하는 규칙 (rf/judge_ws.py)
+
+    @model_validator(mode="after")
+    def check_rf_sensors(self) -> Self:
+        for device_id, sensors in self.rf_sensors.items():
+            device = self.devices.get(device_id)
+            if device is None or device.kind != "rf":
+                raise ValueError(f"rf_sensors의 {device_id}가 rf 장비로 등록되어 있지 않습니다")
+            for name, sensor in sensors.items():
+                if sensor.room not in self.rooms:
+                    raise ValueError(f"rf_sensors {device_id}/{name}의 room '{sensor.room}'이 rooms에 없습니다")
+        return self
+
+    def sensor_rooms(self) -> dict[tuple[str, str], str]:
+        return {
+            (device_id, name): sensor.room
+            for device_id, sensors in self.rf_sensors.items()
+            for name, sensor in sensors.items()
+        }
 
     @model_validator(mode="after")
     def check_device_rooms(self) -> Self:

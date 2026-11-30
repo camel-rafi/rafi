@@ -22,8 +22,8 @@ def convert(sample: dict, source_hash: str) -> dict:
             continue
         xyz = []
         for point in skeleton["joints_3d"]:
-            local = [point[axis] * sign for axis, sign in zip(order, signs)]
-            rotated = [sum(a * b for a, b in zip(row, local)) * 100 for row in rotation]
+            local = [point[axis] * sign for axis, sign in zip(order, signs, strict=True)]
+            rotated = [sum(a * b for a, b in zip(row, local, strict=True)) * 100 for row in rotation]
             # 미리보기의 z-up 좌표를 기존 pelvis (x 오른쪽, y 아래, z 깊이) 형식으로 저장.
             xyz.extend(round(v, 4) for v in [rotated[0], -rotated[2], rotated[1]])
         frames.append([frame["time_ms"], xyz, "".join("1" if v else "0" for v in skeleton["joint_valid"])])

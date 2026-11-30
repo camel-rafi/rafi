@@ -1,7 +1,13 @@
-"""모듈 간 메시지 규격 (schema 1.0).
+"""모듈 간 메시지 규격 (schema 1.0, 1.1).
 
 모든 메시지는 같은 envelope에 담기며, `type`에 따라 payload 형식이 정해진다.
 칸(room)은 센서가 보내지 않는다. 서버가 `device_id`로 설정 파일에서 찾아 경보에 붙인다.
+
+1.1에서 바뀐 점 (RF만, 1.0 메시지는 그대로 받는다)
+- rf.links 추가: Pi가 2초마다 보내는 링크(보낸 기기 → 받은 기기)별 특징. 점수는 서버가 매긴다.
+- rf.status에 sensors(ESP별 상태), throttled, clock_synced, queue 추가. sensors가 있으면 channel은 생략할 수 있다.
+- rf.window는 전환 기간 동안만 받는다. rf.links로 옮긴 뒤 지운다.
+- rf.status의 sensors에 role·channels·error, 상태에 follow 추가 (ESP 역할 나누기, 2026-11-29).
 """
 
 from datetime import time
@@ -16,13 +22,15 @@ from pydantic import (
     Field,
     NonNegativeFloat,
     NonNegativeInt,
+    PositiveFloat,
     PositiveInt,
     TypeAdapter,
     field_validator,
     model_validator,
 )
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.0"  # 서버가 보내는 메시지. 센서 메시지는 1.0과 1.1을 모두 받는다
+SchemaVersion = Literal["1.0", "1.1"]
 
 Source = Literal["radar", "rf"]
 Grade = Literal["L1", "L2", "L3"]
@@ -87,11 +95,47 @@ class RadarOccupancy(Model):
 # ---------- payload: RF ----------
 
 
+class RfSensorStatus(Model):
+    """Pi에 꽂힌 ESP 하나의 상태 (1.1)."""
+
+    sensor: str = Field(min_length=1, max_length=32)  # Pi 설정에서 붙인 이름 (예: s1)
+    connected: bool
+    channel: PositiveInt | None = None  # 연결 전이면 모른다
+    # fixed: 한 채널 / hop: 채널을 돈다 / follow: 후보 채널을 따라가 있다 (rssi) 또는 붙잡혀 있다 (scan)
+    mode: Literal["fixed", "hop", "scan", "follow"] = "fixed"
+    role: Literal["scan", "rssi"] | None = None  # 역할을 나눈 경우만 (Pi 설정 plan)
+    channels: list[PositiveInt] = []  # scan 역할이 도는 채널 묶음
+    lines_per_s: NonNegativeFloat = 0
+    buffer_drops: NonNegativeInt = 0  # 최근 상태 주기 동안 ESP 기록 버퍼가 넘쳐 버린 이벤트 수
+    fw: str | None = None  # ESP 펌웨어 버전
+    error: str | None = Field(default=None, max_length=200)  # 예: 채널 변경 실패, 설정과 다른 ESP MAC
+
+
+class RfFollow(Model):
+    """rssi ESP들이 후보 채널을 따라가 있는 상태 (1.1)."""
+
+    channel: PositiveInt
+    since: AwareDatetime
+    owner: str | None = None  # 그 채널을 찾은 scan ESP
+
+
 class RfStatus(Model):
     sensor_ok: bool  # 센서에서 데이터를 정상적으로 받고 있는지
-    channel: PositiveInt
-    dropped_frames: NonNegativeInt
+    channel: PositiveInt | None = None  # 1.0: 필수. 1.1: sensors가 있으면 생략
+    dropped_frames: NonNegativeInt = 0
     error: str | None = None
+    sensors: list[RfSensorStatus] = []
+    throttled: str | None = None  # vcgencmd get_throttled 값 (예: "0x0"). 0이 아니면 전원 부족 이력
+    clock_synced: bool | None = None  # Pi 시계가 NTP(chrony)와 맞춰져 있는지
+    queue: NonNegativeInt | None = None  # 서버로 못 보내고 쌓인 메시지 수
+    follow: RfFollow | None = None  # rssi ESP가 따라가 있는 채널 (없으면 평소 채널)
+    uncovered: list[PositiveInt] = []  # 1~13 중 감시하지 않는 채널 (설정 확인용)
+
+    @model_validator(mode="after")
+    def check_channel(self) -> Self:
+        if self.channel is None and not self.sensors:
+            raise ValueError("sensors가 없으면 channel이 필요합니다")
+        return self
 
 
 class RfDeviceStats(Model):
@@ -104,13 +148,49 @@ class RfDeviceStats(Model):
     size_p90: NonNegativeFloat
     gap_mean_ms: NonNegativeFloat | None = None  # 프레임이 1개면 간격을 계산할 수 없다
     gap_std_ms: NonNegativeFloat | None = None
-    rssi_mean: float
+    rssi_mean: float | None = None  # RSSI를 못 읽은 창
 
 
 class RfWindow(Model):
     window_start: AwareDatetime
     window_sec: PositiveInt
     devices: list[RfDeviceStats]
+
+
+class RfLink(Model):
+    """링크 하나(보낸 기기 → 받은 기기)의 최근 window_sec초 특징 (1.1, feat-v1).
+
+    기기 주소는 Pi가 별칭으로 바꿔 보낸다. 진짜 MAC은 Pi 밖으로 나가지 않는다.
+    값을 계산할 수 없으면 None이다 (예: 이벤트가 30개 미만이면 peak_hz, peak_strength).
+    """
+
+    sensor: str = Field(min_length=1, max_length=32)  # 이 링크를 들은 ESP
+    channel: PositiveInt
+    tx: str = Field(min_length=1, max_length=64)  # 보낸 기기 별칭
+    rx: str = Field(min_length=1, max_length=64)  # 받은 기기 별칭
+    tx_is_ap: bool  # 보낸 쪽이 공유기인지 (비콘·DS 비트로 판단)
+    src: Literal["ba", "data"]  # 송신량을 센 방법: BlockAck 순번 증가 또는 해독된 데이터
+    rate: NonNegativeFloat  # 초당 보낸 패킷 수
+    rev_rate: NonNegativeFloat  # 반대 방향(rx → tx) 초당 패킷 수
+    peak_hz: NonNegativeFloat | None = None  # 도착 시각의 5~40 Hz 최대 주기
+    peak_strength: NonNegativeFloat | None = None  # 그 주기 세기 ÷ 2~100 Hz 중앙값
+    pkts_per_ba: NonNegativeFloat | None = None  # BlockAck 하나당 새 패킷 수 (src가 ba일 때만)
+    floor3: NonNegativeFloat | None = None  # 3초 칸 합의 최솟값 ÷ 중앙값
+    rssi_tx: float | None = None  # 보낸 기기가 직접 보낸 프레임의 RSSI 중앙값
+    rssi_n: NonNegativeInt = 0  # 그 프레임 수
+    addr: Literal["global", "local", "group"] | None = None  # 보낸 기기 주소 종류
+    oui: str | None = Field(default=None, pattern=r"^[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$")
+    label: str | None = Field(default=None, max_length=64)  # Pi에 등록된 시험 기기 이름
+    active_since: AwareDatetime | None = None  # 이 링크가 끊기지 않고 보내기 시작한 시각
+    observed_sec: NonNegativeFloat | None = None  # 순회 중이면 창 안에서 이 채널을 실제로 들은 시간 (feat-v2h)
+
+
+class RfLinks(Model):
+    window_end: AwareDatetime
+    window_sec: PositiveInt
+    step_sec: PositiveFloat  # 보내는 주기
+    feature_version: str = Field(min_length=1)  # 특징 계산 방식 (예: feat-v1)
+    links: list[RfLink]
 
 
 # ---------- payload: 서버 -> 대시보드 ----------
@@ -218,7 +298,7 @@ class RoomOccupancy(Model):
 
 
 class Envelope(Model):
-    schema_version: Literal["1.0"] = Field(alias="schema")
+    schema_version: SchemaVersion = Field(alias="schema")
     message_id: UUID
     device_id: str = Field(min_length=1)
     sent_at: AwareDatetime
@@ -247,6 +327,11 @@ class RfStatusMessage(Envelope):
 class RfWindowMessage(Envelope):
     type: Literal["rf.window"]
     payload: RfWindow
+
+
+class RfLinksMessage(Envelope):
+    type: Literal["rf.links"]
+    payload: RfLinks
 
 
 class AlertCreatedMessage(Envelope):
@@ -279,7 +364,8 @@ SensorMessage = Annotated[
     | RadarOccupancyMessage
     | RadarDetectionMessage
     | RfStatusMessage
-    | RfWindowMessage,
+    | RfWindowMessage
+    | RfLinksMessage,
     Field(discriminator="type"),
 ]
 

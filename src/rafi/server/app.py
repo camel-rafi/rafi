@@ -5,6 +5,7 @@
 
 import asyncio
 import mimetypes
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -29,6 +30,7 @@ from rafi.common.messages import (
     RadarDetectionMessage,
     RadarOccupancyMessage,
     RadarStatusMessage,
+    RfLinksMessage,
     RfStatusMessage,
     RfWindowMessage,
     RoomOccupancy,
@@ -36,6 +38,8 @@ from rafi.common.messages import (
     SensorMessage,
 )
 from rafi.rf.judge import RfJudge
+from rafi.rf.judge_ws import WsJudge
+from rafi.rf.ws import DEFAULT_PARAMS, WsParams, load_ws_params
 from rafi.server.alerts import record_detection
 from rafi.server.cleaning import CleaningSettings
 from rafi.server.config import RoomView, load_config
@@ -58,6 +62,17 @@ DEFAULT_DB_PATH = Path("data/rafi.db")
 DASHBOARD_DIR = Path(__file__).parents[1] / "dashboard" / "static"
 DEVICE_CHECK_SEC = 1
 POSE_CHECK_SEC = 1
+RF_WS_ENV = "RAFI_RF_WS"  # 점수표 파일을 바꿔 실험할 때: RAFI_RF_WS=config/rf_ws_try.yaml uvicorn ...
+
+
+def load_rf_params(config_path: str | Path, configured: str | None) -> WsParams:
+    """점수표를 읽는다. 환경 변수 > rafi.yaml의 rf_ws > 코드 기본값(ws-v1) 순서."""
+    override = os.environ.get(RF_WS_ENV)
+    if override:
+        return load_ws_params(override)
+    if configured:
+        return load_ws_params(Path(config_path).parent / configured)
+    return DEFAULT_PARAMS
 
 
 def create_app(
@@ -65,13 +80,16 @@ def create_app(
     db_path: str | Path = DEFAULT_DB_PATH,
     demo: DemoRunner | None = None,
     pose: PoseService | None = None,
+    rf_params: WsParams | None = None,
 ) -> FastAPI:
     config = load_config(config_path)
     demo = demo or DemoRunner(default_sender)
     devices = DeviceTracker(config.devices, timedelta(seconds=config.device_timeout_sec))
     occupancy = OccupancyTracker(list(config.rooms))
     cleaning = CleaningSettings(config)
-    rf_judge = RfJudge()
+    rf_judge = RfJudge()  # rf.window (schema 1.0). 전환 기간이 끝나면 지운다
+    params = rf_params or load_rf_params(config_path, config.rf_ws)
+    ws_judge = WsJudge(params, config.sensor_rooms(), config.rf_room)
     hub = LiveHub()
     # 자세 프로그램(radar_pose) 연동. 환경변수 RAFI_POSE_URL을 줄 때만 켜지고, 없으면 지금과 같다.
     # 시험에서는 pose를 직접 넘길 수 있다.
@@ -119,11 +137,14 @@ def create_app(
             await asyncio.sleep(POSE_CHECK_SEC)
             pose.finalize_due(datetime.now().astimezone())
 
-    def detections_from(message: SensorMessage) -> list[Detection]:
+    def detections_from(message: SensorMessage) -> list[tuple[Detection, str | None]]:
+        """이번 메시지로 생긴 판단과 그 칸. 칸이 None이면 보낸 장비의 칸을 쓴다."""
         if isinstance(message, RadarDetectionMessage):
-            return [message.payload]
+            return [(message.payload, None)]
+        if isinstance(message, RfLinksMessage):
+            return ws_judge.update(message.device_id, message.payload)
         if isinstance(message, RfWindowMessage):
-            return rf_judge.update(message.device_id, message.payload)
+            return [(d, None) for d in rf_judge.update(message.device_id, message.payload)]
         return []
 
     @asynccontextmanager
@@ -178,9 +199,9 @@ def create_app(
         with storage.transaction():  # 메시지는 저장됐는데 경보만 빠지는 일이 없도록 함께 처리한다
             accepted = storage.save_message(message, raw.decode("utf-8"))
             if accepted:
-                for detection in detections_from(message):
+                for detection, room in detections_from(message):
                     alert_messages += record_detection(
-                        storage, detection, device.room, config, now
+                        storage, detection, room or device.room, config, now
                     )
 
         # 취소된 경보를 화면에 띄우지 않도록 저장이 끝난 뒤에 알린다
@@ -253,6 +274,22 @@ def create_app(
         if not demo.start(run.kind):
             raise HTTPException(status_code=409, detail="다른 시연 신호를 보내는 중입니다")
         return demo.state()
+
+    @app.get("/api/v1/rf/params")
+    async def rf_params_view() -> dict:
+        """지금 쓰는 RF 점수표. 조정한 값이 서버에 들어갔는지 확인할 때 쓴다."""
+        return {"version": params.version, "max_points": params.max_points, **params.values()}
+
+    @app.get("/api/v1/rf/latest")
+    async def rf_latest() -> dict:
+        """Pi별 가장 최근 틱의 기기 점수 (점수가 높은 순). 조정할 때 실시간으로 보는 용도."""
+        return {
+            device_id: {
+                "window_end": at,
+                "links": [score.__dict__ for score in scores],
+            }
+            for device_id, (at, scores) in ws_judge.latest.items()
+        }
 
     @app.get("/api/v1/rooms")
     async def list_rooms() -> dict[str, RoomView]:

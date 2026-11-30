@@ -87,6 +87,22 @@ devices:
     kind: rf
     room: stall-1
 
+# RF 점수표 (이 파일 기준 상대 경로). 조정 방법은 rf_ws.yaml 맨 위 설명 참고
+rf_ws: rf_ws.yaml
+
+# 한 Pi의 ESP들이 여러 칸에 나뉘어 있으면 ESP별 칸을 적는다. 적지 않은 ESP는 Pi의 칸을 쓴다
+# 두 칸 이상에 ESP가 있으면 칸은 RSSI로 정한다: 같은 기기를 여러 칸의 ESP가 들은 틱을 모아 칸별 RSSI 중앙값이
+# 가장 큰 칸. 사건 시작을 최대 rf_room.wait_sec까지 미뤄 비교할 틱을 모으고, 시작한 뒤에는 칸을 바꾸지 않는다
+# rf_sensors:
+#   pi-1:
+#     scan-a: {room: stall-1}
+#     rssi-2: {room: stall-2}
+# rf_room:              # 임시값. 실험 2·칸별 ESP 실측 뒤 조정
+#   min_rssi_n: 5       # 창 안 RSSI 표본이 이보다 적은 링크는 비교에 쓰지 않는다
+#   compare_ticks: 2    # 비교 틱이 이만큼 모이면 칸을 정한다
+#   wait_sec: 12        # 모자라도 첫 후보 뒤 이 시간이 지나면 시작한다 (그때는 점수가 가장 높은 ESP의 칸)
+#   margin_db: 3        # 1·2등 차이가 이보다 작으면 근거에 '구분 약함'
+
 # 상태 메시지(10초 주기)가 이 시간 동안 없으면 끊김으로 표시
 device_timeout_sec: 30
 

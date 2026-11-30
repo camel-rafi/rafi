@@ -14,9 +14,9 @@ test('every available frame has feet anchored to the toilet, without scaling joi
   for (const frame of clip.frames) {
     const points = place(clip, frame, room);
     if (!frame[1]) { assert.equal(points.length, 0); continue; }
-    near((points[10][0] + points[11][0]) / 2, 48.5);
-    near((points[10][1] + points[11][1]) / 2, 89);
-    near(Math.min(points[10][2], points[11][2]), 4);
+    near((points[10][0] + points[11][0]) / 2, 48.5 + clip.placement.offset_cm.x);
+    near((points[10][1] + points[11][1]) / 2, 77 + clip.placement.offset_cm.y);
+    near(Math.min(points[10][2], points[11][2]), clip.placement.ankle_height_cm);
     for (const [a, b] of clip.bones) {
       near(Math.hypot(...points[a].map((v, i) => v - points[b][i])),
         Math.hypot(...[0, 1, 2].map(i => frame[1][a * 3 + i] - frame[1][b * 3 + i])));
