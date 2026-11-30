@@ -4,7 +4,7 @@ import csv
 import queue
 from datetime import datetime
 
-from tests.test_rf_collector import AP, CAM, PC0, Esp, config, make, run
+from test_rf_collector import AP, CAM, PC0, Esp, config, make, run
 
 import rafi.rf.collector.features as features
 from rafi.rf.collector.diag import Diagnostics
