@@ -13,7 +13,7 @@
   const REFRESH_MS = 10000;
   const MESSAGE_LIMIT = 100;
   const KIND = { radar: "레이더", rf: "RF" };
-  const TYPES = ["radar.detection", "radar.status", "radar.occupancy", "rf.window", "rf.status"];
+  const TYPES = ["radar.detection", "radar.status", "radar.occupancy", "rf.links", "rf.window", "rf.status"];
 
   function mount(root) {
     const filters = { type: "", device: "" };
@@ -174,8 +174,25 @@
           (p.event_id ? ` · 사건 …${String(p.event_id).slice(-6)}` : "");
       case "radar.status":
         return p.sensor_ok ? `정상 · ${p.fps} fps` : `오류 · ${p.error || "이유 없음"}`;
-      case "rf.status":
-        return p.sensor_ok ? `정상 · 채널 ${p.channel} · 버린 프레임 ${p.dropped_frames}` : `오류 · ${p.error || "이유 없음"}`;
+      case "rf.status": {
+        const sensors = p.sensors || [];
+        if (!sensors.length) {
+          return p.sensor_ok ? `정상 · 채널 ${p.channel} · 버린 프레임 ${p.dropped_frames}` : `오류 · ${p.error || "이유 없음"}`;
+        }
+        // ↪: 후보 채널을 따라가 있는 ESP (rssi) 또는 그 채널에 붙잡힌 ESP (scan)
+        const parts = sensors.map(
+          (s) => `${s.sensor} ${s.connected ? `ch${s.channel ?? "?"}${s.mode === "follow" ? "↪" : ""}` : "끊김"}`
+        );
+        if (p.follow) parts.unshift(`따라가기 ch${p.follow.channel}`);
+        if (p.throttled && p.throttled !== "0x0") parts.push(`전원 경고 ${p.throttled}`);
+        if (p.queue) parts.push(`대기 ${p.queue}`);
+        return `${p.sensor_ok ? "정상" : "오류"} · ${parts.join(" · ")}` + (p.error ? ` · ${p.error}` : "");
+      }
+      case "rf.links": {
+        const links = p.links || [];
+        const top = links.reduce((a, b) => (b.rate > (a ? a.rate : -1) ? b : a), null);
+        return `링크 ${links.length}개` + (top ? ` · 최대 ${Math.round(top.rate)} pps (${top.label || top.tx})` : "");
+      }
       case "radar.occupancy":
         return `사람 ${p.person_count}명` + (p.zones && p.zones.length ? ` · ${p.zones.join(", ")}` : "");
       case "rf.window": {

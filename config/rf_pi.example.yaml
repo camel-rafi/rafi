@@ -1,0 +1,75 @@
+# Raspberry Pi RF 수집기 설정 예시
+# 복사해서 data/rf_pi.yaml로 쓴다 (data/는 Git에 올라가지 않는다. 진짜 MAC을 적으므로 Git에 올리지 않는다)
+#   cp config/rf_pi.example.yaml data/rf_pi.yaml
+#   python -m rafi.rf.collector ports                 # ESP 포트 이름 확인
+#   python -m rafi.rf.collector check --config data/rf_pi.yaml   # 켜기 전 점검 (서버·전원·시계·Wi-Fi, --find-server)
+#   python -m rafi.rf.collector run --config data/rf_pi.yaml
+
+device_id: pi-1                       # 서버 config/rafi.yaml의 rf 장비 이름
+server: http://192.168.50.10:8000     # 서버 노트북 주소 (전용 공유기에서 고정 IP 권장)
+
+window_sec: 30                        # 특징 창 (feat-v1은 30초. 3의 배수)
+step_sec: 2                           # rf.links 주기
+status_sec: 10                        # rf.status 주기 (서버는 30초 동안 없으면 끊김으로 본다)
+min_rate: 5                           # 이보다 적게 보내는 링크는 보내지 않는다 (서버 관문 20보다 낮게)
+max_links: 80                         # ESP마다 송신량 큰 순으로 번갈아 고른다
+
+# ESP32-C6. 포트는 /dev/serial/by-id/ 이름을 쓴다 (/dev/ttyACM0은 꽂는 순서에 따라 바뀐다)
+# 이름(s1 ...)은 서버 rf_sensors와 판단 근거에 그대로 나온다
+sensors:
+  s1: {port: /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_AA:BB:CC:DD:EE:01-if00, channel: 6}
+  s2: {port: /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_AA:BB:CC:DD:EE:02-if00, channel: 1}
+  # s3: {port: ..., channel: 11}
+  # s4: {port: ..., channel: 6}
+
+# 채널 순회 (선택). 쓰면 모든 ESP가 같은 순서로 함께 돌고, 위 sensors의 channel은 무시한다 (feat-v2h)
+# 칸마다 ESP를 두고 같은 패킷을 동시에 듣게 하려는 방식. 한 바퀴(채널 수 × dwell_sec)는 window_sec 이하
+# 채널이 많을수록 채널마다 듣는 시간이 줄어 값이 흔들린다 (2~3개 권장, 실험 1a로 확인)
+# hop:
+#   channels: [1, 6, 11]
+#   dwell_sec: 2
+#   min_observed_sec: 2
+
+# ESP 역할 나누기 (최종 배치, hop과 함께 쓰지 않는다). 쓰면 위 sensors 대신 아래처럼 ESP마다 role을 적는다
+#   scan: 기준 칸에 둔다. channels를 dwell_sec마다 돈다. scan들의 channels를 합쳐 1~13을 모두 덮는다
+#   rssi: 다른 칸마다 한 대. 평소 channel(건물 공유기 채널)에 있다가, 관문을 넘는 링크가 보이면 그 채널로 따라간다
+#   mac: 그 포트에 있어야 할 ESP의 MAC (ports --probe로 확인). 케이블이 바뀌면 상태 보고에 뜬다
+# 서버 config/rafi.yaml의 rf_sensors에 ESP 이름별 칸을 같은 이름으로 적는다
+# sensors:
+#   scan-ap: {port: /dev/serial/by-id/...01-if00, mac: "40:4c:ca:00:00:01", role: scan, channels: [5]}   # 건물 공유기 채널
+#   scan-a:  {port: /dev/serial/by-id/...02-if00, mac: "40:4c:ca:00:00:02", role: scan, channels: [1, 2, 3]}
+#   scan-b:  {port: /dev/serial/by-id/...03-if00, mac: "40:4c:ca:00:00:03", role: scan, channels: [4, 6, 7]}
+#   scan-c:  {port: /dev/serial/by-id/...04-if00, mac: "40:4c:ca:00:00:04", role: scan, channels: [8, 9, 10]}
+#   scan-d:  {port: /dev/serial/by-id/...05-if00, mac: "40:4c:ca:00:00:05", role: scan, channels: [11, 12, 13]}
+#   rssi-2:  {port: /dev/serial/by-id/...06-if00, mac: "40:4c:ca:00:00:06", role: rssi, channel: 5}
+#   rssi-3:  {port: /dev/serial/by-id/...07-if00, mac: "40:4c:ca:00:00:07", role: rssi, channel: 5}
+#   rssi-4:  {port: /dev/serial/by-id/...08-if00, mac: "40:4c:ca:00:00:08", role: rssi, channel: 5}
+# plan:
+#   dwell_sec: 2
+#   min_observed_sec: 6               # 창 안에서 이보다 적게 들은 채널은 링크를 보내지 않는다
+#   follow:
+#     ws: config/rf_ws.yaml           # 따라갈 채널을 고를 때 쓰는 점수표 (서버와 같은 파일)
+#     min_points: 0                   # 관문 3개만 넘으면 따라간다
+#     release_sec: 20                 # 그런 링크가 이만큼 없으면 돌아간다
+#     pin_owner_sec: 60               # 그 채널을 찾은 scan ESP를 이만큼 붙잡아 둔다 (기준 칸 RSSI)
+#   warn_uncovered: true              # scan들이 1~13을 다 덮지 않으면 상태 보고 error에 적는다.
+#                                     # 일부 채널만 도는 시험(집 실험 H6 등)은 false (uncovered 목록은 그대로 보낸다)
+# 12·13번은 펌웨어 v3(국가 코드 KR)가 필요하다. v2는 상태 보고에 경고가 뜬다
+
+# 시험 기기. only_registered가 true면 이 기기와 오가는 링크만 서버로 보낸다
+# name은 판단 근거에 나온다. mac은 이 파일에만 있고 서버로 나가지 않는다
+registered:
+  - {name: W3, mac: "aa:bb:cc:00:00:01"}
+  - {name: N02, mac: "aa:bb:cc:00:00:02"}
+  - {name: 시험 공유기, mac: "aa:bb:cc:00:00:10"}
+
+privacy:
+  only_registered: true               # 실험 규칙: 등록 기기 외 프레임은 폐기. 운영(false)은 팀·교수님 합의 후
+  secret_file: data/rf_alias_secret   # 별칭 비밀값. 처음 실행할 때 만든다
+  rotate: daily
+  send_oui: false
+
+queue_file: data/rf_queue.db          # 서버가 꺼져 있거나 핫스팟이 끊겼을 때 쌓아 두는 곳 (다시 연결되면 순서대로 보낸다)
+clock_follow_server: true             # Pi 시계가 NTP로 안 맞춰져 있으면(인터넷 없는 핫스팟) 서버 응답의 Date로 고쳐 보낸다
+queue_max: 5000
+save_jsonl: data/rf_links.jsonl       # 보낸 rf.links 사본 (scripts/rf_rescore.py로 다시 채점)
