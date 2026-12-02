@@ -159,6 +159,9 @@ class Collector:
         s.pre.clear()
         s.first_mono = None
         s.latest = s.latest_pc = None
+        # ESP가 재부팅하면 ESP 시각이 0부터 다시 간다. 이전 시각 차를 남겨 두면 진단의 '지연'이
+        # 재부팅 전 가동 시간만큼(11/29 S1: 636초) 계속 나온다. 창 계산에는 쓰지 않는 값이다
+        s.offset_best = s.offset_last = None
 
     # ---------- 순회 방식
 

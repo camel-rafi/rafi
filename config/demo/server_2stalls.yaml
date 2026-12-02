@@ -181,17 +181,20 @@ devices:
     room: stall-1
 rf_ws: ../rf_ws.yaml
 rf_sensors:
+  # 최종 5+1: Pi 설정(pi_2stalls.example.yaml)의 센서 이름과 같아야 한다
   pi-1:
-    scan-ap:
+    scan-1:
+      room: stall-1
+    scan-2:
+      room: stall-1
+    scan-3:
+      room: stall-1
+    scan-4:
+      room: stall-1
+    scan-5:
       room: stall-1
     rssi-1:
-      room: stall-1
-    rssi-2:
       room: stall-2
-    rssi-3:
-      room: stall-1
-    rssi-4:
-      room: stall-1
 rf_room:
   min_rssi_n: 5
   compare_ticks: 2
