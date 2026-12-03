@@ -2,15 +2,21 @@
 rem RaFi demo: switch between recording (Radar Emulator on kb PC) and live radar.
 rem Run on the dashboard PC (Hee-seon PC) by double-click.
 rem First time only: pip install -e ".[radar,server]"
-rem                  apply scripts\sg-radar-tools-relay.patch to sg-radar-tools and build Release x64 (docs\radar-relay.md)
+rem                  apply scripts\sg-radar-tools-studio.patch to sg-radar-tools and build Release x64 (docs\radar-relay.md)
 rem Keep this file ASCII only: cmd misreads lines in UTF-8 batch files that contain Korean.
 cd /d "%~dp0.."
 
 rem ===== Values for this PC (an environment variable with the same name overrides each one) =====
+rem [CHECK AND CHANGE!!] = check before every demo and change if needed (see "Addresses" in docs\radar-relay.md)
+
+rem [CHECK AND CHANGE!!] kb PC address. Changes whenever the network changes. Run ipconfig on the kb PC.
 if not defined KB_IP set "KB_IP=192.168.30.x"
 if not defined EMU_PORT set "EMU_PORT=29172"
+rem [CHECK AND CHANGE!!] Radar address. Radar AP mode: always 192.168.30.1. Radar on another network: find its address there.
 if not defined RADAR_IP set "RADAR_IP=192.168.30.1"
+rem [CHECK AND CHANGE!!] sg-radar-tools folder on THIS PC (once per PC).
 if not defined SG_RADAR_TOOLS set "SG_RADAR_TOOLS=C:\path\to\sg-radar-tools"
+rem Empty-stall recordings (record_1111). Change only if the folder is somewhere else.
 if not defined BG_FOLDER set "BG_FOLDER=%SG_RADAR_TOOLS%\recordings\record_1111"
 if not defined STALL set "STALL=config\radar\stall_1111.json"
 if not defined SERVER_PORT set "SERVER_PORT=8000"
