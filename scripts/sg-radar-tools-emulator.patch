@@ -1,0 +1,337 @@
+diff --git a/radar-emulator/src/core/playback_controller.cpp b/radar-emulator/src/core/playback_controller.cpp
+index 66a7583..332ab36 100644
+--- a/radar-emulator/src/core/playback_controller.cpp
++++ b/radar-emulator/src/core/playback_controller.cpp
+@@ -46,6 +46,40 @@ const std::optional<std::string>& PlaybackController::getHeldRecordName() const
+ 	return m_heldRecordName;
+ }
+ 
++void PlaybackController::setPlayOnceMode(bool enabled)
++{
++	m_playOnceMode = enabled;
++	if (!enabled)
++		stopOnce();
++}
++
++bool PlaybackController::getPlayOnceMode() const
++{
++	return m_playOnceMode;
++}
++
++void PlaybackController::startOnce(std::string name)
++{
++	m_onceRecordName = std::move(name);
++	m_onceRestart = true;
++	m_forceEmit = true;
++}
++
++void PlaybackController::stopOnce()
++{
++	if (!m_onceRecordName.has_value())
++		return;
++
++	m_onceRecordName.reset();
++	m_onceRestart = false;
++	m_forceEmit = true;
++}
++
++const std::optional<std::string>& PlaybackController::getOnceRecordName() const
++{
++	return m_onceRecordName;
++}
++
+ void PlaybackController::setFps(float fps)
+ {
+ 	m_fps = std::clamp(fps, 1.0f, 240.0f);
+@@ -73,6 +107,8 @@ void PlaybackController::reset()
+ 	m_activationStartIndex = 0;
+ 	m_streamFrameCount = 0;
+ 	m_lastOutput = {};
++	m_onceRecordName.reset();
++	m_onceRestart = false;
+ 	m_forceEmit = true;
+ 	m_hasEmissionClock = false;
+ }
+@@ -111,7 +147,13 @@ bool PlaybackController::popDueFrame(Output& out_output)
+ 
+ 	++m_nextFrameIndex;
+ 	if (m_nextFrameIndex >= record->totalFrames)
++	{
++		const bool playing_once = !m_heldRecordName.has_value() && m_onceRecordName.has_value()
++			&& *m_onceRecordName == record->name;
++		if (playing_once)
++			stopOnce(); // reached the last frame: back to the default record on the next frame
+ 		m_nextFrameIndex = chooseLoopIndex(record->totalFrames);
++	}
+ 
+ 	return true;
+ }
+@@ -145,6 +187,8 @@ std::string PlaybackController::resolveDesiredRecordName() const
+ {
+ 	if (m_heldRecordName.has_value() && m_dataset->hasRecord(*m_heldRecordName))
+ 		return *m_heldRecordName;
++	if (m_onceRecordName.has_value() && m_dataset->hasRecord(*m_onceRecordName))
++		return *m_onceRecordName;
+ 	if (m_dataset->hasRecord(m_defaultRecordName))
+ 		return m_defaultRecordName;
+ 	return m_dataset->getFirstAvailableRecordName();
+@@ -166,8 +210,17 @@ bool PlaybackController::reconcileActiveRecord()
+ 		return false;
+ 	}
+ 
+-	if (m_activeRecordName != desired_name)
++	const bool is_once = !m_heldRecordName.has_value() && m_onceRecordName.has_value()
++		&& *m_onceRecordName == desired_name;
++	if (is_once && (m_onceRestart || m_activeRecordName != desired_name))
++	{
++		m_onceRestart = false;
++		activateRecordAt(desired_name, 0); // play-once always starts at the first frame
++	}
++	else if (m_activeRecordName != desired_name)
++	{
+ 		activateRecord(desired_name, record->totalFrames);
++	}
+ 
+ 	return true;
+ }
+@@ -207,6 +260,14 @@ void PlaybackController::activateRecord(std::string name, std::size_t total_fram
+ 	m_forceEmit = true;
+ }
+ 
++void PlaybackController::activateRecordAt(std::string name, std::size_t start_index)
++{
++	m_activeRecordName = std::move(name);
++	m_activationStartIndex = start_index;
++	m_nextFrameIndex = start_index;
++	m_forceEmit = true;
++}
++
+ std::size_t PlaybackController::chooseRandomIndex(std::size_t total_frames)
+ {
+ 	if (total_frames <= 1)
+diff --git a/radar-emulator/src/core/playback_controller.h b/radar-emulator/src/core/playback_controller.h
+index 8bd6349..99d4cf8 100644
+--- a/radar-emulator/src/core/playback_controller.h
++++ b/radar-emulator/src/core/playback_controller.h
+@@ -41,6 +41,13 @@ public:
+ 	void setHeldRecordName(std::optional<std::string> name);
+ 	const std::optional<std::string>& getHeldRecordName() const;
+ 
++	// Play-once: a click plays the whole record from its first frame, then returns to the default record.
++	void setPlayOnceMode(bool enabled);
++	bool getPlayOnceMode() const;
++	void startOnce(std::string name);
++	void stopOnce();
++	const std::optional<std::string>& getOnceRecordName() const;
++
+ 	void setFps(float fps);
+ 	float getFps() const;
+ 
+@@ -61,6 +68,7 @@ private:
+ 	bool reconcileActiveRecord();
+ 	bool tryAdvanceClock();
+ 	void activateRecord(std::string name, std::size_t total_frames);
++	void activateRecordAt(std::string name, std::size_t start_index);
+ 	std::size_t chooseRandomIndex(std::size_t total_frames);
+ 	std::size_t chooseLoopIndex(std::size_t total_frames);
+ 
+@@ -68,6 +76,9 @@ private:
+ 
+ 	std::string m_defaultRecordName;
+ 	std::optional<std::string> m_heldRecordName;
++	std::optional<std::string> m_onceRecordName;
++	bool m_onceRestart = false;
++	bool m_playOnceMode = true;
+ 	std::string m_activeRecordName;
+ 
+ 	std::size_t m_nextFrameIndex = 0;
+diff --git a/radar-emulator/src/device/mock_server.cpp b/radar-emulator/src/device/mock_server.cpp
+index a1495b4..3ce1ee1 100644
+--- a/radar-emulator/src/device/mock_server.cpp
++++ b/radar-emulator/src/device/mock_server.cpp
+@@ -3,6 +3,7 @@
+ #include "mock_protocol.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <array>
+ #include <deque>
+ 
+@@ -17,6 +18,22 @@ namespace
+ 		"OK";
+ }
+ 
++namespace
++{
++	// Stream port. Default 29172 (same as the real sensor).
++	// Set SG_EMULATOR_PORT (e.g. 29173) to move it, so a relay on this PC can own 29172.
++	std::uint16_t devicePort()
++	{
++		if (const char* env = std::getenv("SG_EMULATOR_PORT"))
++		{
++			const long value = std::strtol(env, nullptr, 10);
++			if (value > 0 && value < 65536)
++				return static_cast<std::uint16_t>(value);
++		}
++		return mock::kDevicePort;
++	}
++}
++
+ class MockServer::ClientSession : public std::enable_shared_from_this<MockServer::ClientSession>
+ {
+ public:
+@@ -103,28 +120,26 @@ bool MockServer::start()
+ 	m_workGuard = std::make_unique<asio::executor_work_guard<asio::io_context::executor_type>>(asio::make_work_guard(m_io));
+ 
+ 	std::error_code ec;
++	// HTTP 8000 is only used by Radar Studio's discovery probe (any "HTTP/" reply passes).
++	// If another server (e.g. the RaFi dashboard) already holds 8000, that server answers
++	// the probe, so keep going with the stream port only instead of failing.
++	// No reuse_address here on purpose: on Windows it lets two programs listen on 8000
++	// at once, and the mock would then swallow requests meant for the other server.
++	bool http_ok = true;
+ 	m_httpAcceptor = std::make_unique<retina::tcp::acceptor>(m_io);
+ 	m_httpAcceptor->open(retina::tcp::v4(), ec);
++	if (!ec)
++		m_httpAcceptor->bind(retina::tcp::endpoint(retina::tcp::v4(), mock::kHttpPort), ec);
++	if (!ec)
++		m_httpAcceptor->listen(asio::socket_base::max_listen_connections, ec);
+ 	if (ec)
+ 	{
+-		setLastError("Failed to open HTTP acceptor.");
+-		stop();
+-		return false;
+-	}
+-	m_httpAcceptor->set_option(asio::socket_base::reuse_address(true), ec);
+-	m_httpAcceptor->bind(retina::tcp::endpoint(retina::tcp::v4(), mock::kHttpPort), ec);
+-	if (ec)
+-	{
+-		setLastError("Failed to bind HTTP port 8000.");
+-		stop();
+-		return false;
+-	}
+-	m_httpAcceptor->listen(asio::socket_base::max_listen_connections, ec);
+-	if (ec)
+-	{
+-		setLastError("Failed to listen on HTTP port 8000.");
+-		stop();
+-		return false;
++		http_ok = false;
++		std::error_code close_ec;
++		m_httpAcceptor->close(close_ec);
++		m_httpAcceptor.reset();
++		m_log << "[warn] mock server: HTTP port " << mock::kHttpPort
++			<< " is in use; skipping it (another HTTP server on this PC will answer discovery)\n";
+ 	}
+ 
+ 	m_deviceAcceptor = std::make_unique<retina::tcp::acceptor>(m_io);
+@@ -136,10 +151,10 @@ bool MockServer::start()
+ 		return false;
+ 	}
+ 	m_deviceAcceptor->set_option(asio::socket_base::reuse_address(true), ec);
+-	m_deviceAcceptor->bind(retina::tcp::endpoint(retina::tcp::v4(), mock::kDevicePort), ec);
++	m_deviceAcceptor->bind(retina::tcp::endpoint(retina::tcp::v4(), devicePort()), ec);
+ 	if (ec)
+ 	{
+-		setLastError("Failed to bind device port 29172.");
++		setLastError("Failed to bind device port " + std::to_string(devicePort()) + ".");
+ 		stop();
+ 		return false;
+ 	}
+@@ -168,8 +183,11 @@ bool MockServer::start()
+ 		}
+ 	});
+ 
+-	m_log << "[info] mock server: listening on 0.0.0.0:" << mock::kHttpPort
+-		<< " (HTTP), 0.0.0.0:" << mock::kDevicePort << " (stream)\n";
++	if (http_ok)
++		m_log << "[info] mock server: listening on 0.0.0.0:" << mock::kHttpPort
++			<< " (HTTP), 0.0.0.0:" << devicePort() << " (stream)\n";
++	else
++		m_log << "[info] mock server: listening on 0.0.0.0:" << devicePort() << " (stream only)\n";
+ 	return true;
+ }
+ 
+@@ -239,7 +257,7 @@ MockServer::Stats MockServer::getStats() const
+ 	Stats stats;
+ 	stats.running = m_running.load();
+ 	stats.httpPort = mock::kHttpPort;
+-	stats.devicePort = mock::kDevicePort;
++	stats.devicePort = devicePort();
+ 	stats.clientCount = m_clientCount.load();
+ 
+ 	std::lock_guard<std::mutex> lock(m_statusMutex);
+diff --git a/radar-emulator/src/ui/window/control_window.cpp b/radar-emulator/src/ui/window/control_window.cpp
+index 79b096a..c87829d 100644
+--- a/radar-emulator/src/ui/window/control_window.cpp
++++ b/radar-emulator/src/ui/window/control_window.cpp
+@@ -223,6 +223,12 @@ void ControlWindow::drawPlaybackSection()
+ 		ImGui::EndCombo();
+ 	}
+ 
++	bool play_once = m_controller->getPlayOnceMode();
++	if (ImGui::Checkbox("Click plays whole record once", &play_once))
++		m_controller->setPlayOnceMode(play_once);
++	if (ImGui::IsItemHovered())
++		ImGui::SetTooltip("On: one click plays the record from its first frame to the end,\nthen returns to the default record. Click the pad again to stop.\nOff: the record plays only while the pad is held.");
++
+ 	float fps = m_controller->getFps();
+ 	ImGui::TextUnformatted("FPS");
+ 	ImGui::SetNextItemWidth(-FLT_MIN);
+@@ -290,6 +296,8 @@ void ControlWindow::drawStatusSection()
+ 	}
+ 
+ 	drawField("Loop", loopModeLabel(m_controller->getLoopMode()));
++	const auto& once_name = m_controller->getOnceRecordName();
++	drawField("Once", once_name.has_value() ? once_name->c_str() : "-");
+ 	if (active_session != nullptr && !active_session->name.empty())
+ 		drawFieldWrapped("Name", active_session->name.c_str());
+ }
+diff --git a/radar-emulator/src/ui/window/launchpad_window.cpp b/radar-emulator/src/ui/window/launchpad_window.cpp
+index 1bc0ea7..9a34d30 100644
+--- a/radar-emulator/src/ui/window/launchpad_window.cpp
++++ b/radar-emulator/src/ui/window/launchpad_window.cpp
+@@ -134,6 +134,7 @@ namespace
+ 
+ 	void drawRecordPad(
+ 		const WindowFont& fonts,
++		PlaybackController* controller,
+ 		std::optional<std::string>& held_record_name,
+ 		const PcDatasetRecord& record,
+ 		const PlaybackController::Output& output,
+@@ -151,11 +152,25 @@ namespace
+ 		ImGui::InvisibleButton("##ClassPad", tile_size);
+ 		const bool hovered = ImGui::IsItemHovered();
+ 		const bool is_pressed = ImGui::IsItemActive();
+-		if (is_playable && is_pressed)
++		const bool play_once = controller != nullptr && controller->getPlayOnceMode();
++		if (is_playable && play_once && ImGui::IsItemClicked(ImGuiMouseButton_Left))
++		{
++			// Play-once: click starts the whole record from frame 0; clicking it again while playing stops it.
++			const auto& once = controller->getOnceRecordName();
++			if (once.has_value() && *once == record.name)
++				controller->stopOnce();
++			else
++				controller->startOnce(record.name);
++		}
++		else if (is_playable && !play_once && is_pressed)
++		{
+ 			held_record_name = record.name;
++		}
+ 		ImGui::EndDisabled();
+ 
+-		const bool is_held = held_record_name.has_value() && *held_record_name == record.name;
++		const bool is_once = controller != nullptr && controller->getOnceRecordName().has_value()
++			&& *controller->getOnceRecordName() == record.name;
++		const bool is_held = (held_record_name.has_value() && *held_record_name == record.name) || is_once;
+ 		ImDrawList* draw_list = ImGui::GetWindowDrawList();
+ 		const ImVec2 rect_min = ImGui::GetItemRectMin();
+ 		const ImVec2 rect_max = ImGui::GetItemRectMax();
+@@ -252,6 +267,7 @@ void LaunchpadWindow::onDraw(const ImVec2& size)
+ 		{
+ 			drawRecordPad(
+ 				m_fonts,
++				m_controller,
+ 				m_heldRecordName,
+ 				records[index],
+ 				output,
