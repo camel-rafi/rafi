@@ -770,12 +770,19 @@ button:disabled { cursor: default; opacity: 0.6; }
 .pose-play:hover:not(:disabled) { background: var(--text); opacity: 0.88; }
 .pose-stage { border: 1px solid var(--stage-line); }
 .pose-stage .room3d { height: clamp(320px, 55vh, 560px); }
+/* 칸 보기와 자세 보기를 나란히. 좁은 화면에서는 위아래로 쌓는다 */
+.pose-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.pose-col { min-width: 0; }
+.pose-col-title { margin: 0 0 6px; font-size: 0.95rem; }
+.pose-col-note { margin: 6px 0 0; }
+.pose-cols .pose-stage .room3d { height: clamp(240px, 38vh, 420px); }
+@media (max-width: 900px) { .pose-cols { grid-template-columns: 1fr; } }
 .room3d .pose-bone { stroke: var(--stage-device); stroke-width: 3; stroke-linecap: round; }
 .room3d .pose-bone.weak { stroke-opacity: 0.5; }
 .room3d .pose-torso { fill: var(--stage-device); fill-opacity: 0.65; stroke: var(--stage-device); stroke-width: 3; stroke-linejoin: round; }
 .room3d .pose-joint { fill: var(--stage-text); }
 .room3d .pose-hand { fill: var(--stage-device); stroke: var(--stage-bg); stroke-width: 1; }
-.room3d .pose-head { fill: var(--stage-device); stroke: var(--stage-text); stroke-width: 1; }
+.room3d .pose-head { fill: var(--stage-device); fill-opacity: 0.3; stroke: var(--stage-device); stroke-width: 3; }
 .room3d .ceramic { fill: var(--stage-text-dim); stroke: var(--stage-fixture); stroke-width: 0.6; }
 .room3d .ceramic-top { fill: var(--stage-text); stroke: var(--stage-fixture-line); stroke-width: 0.7; }
 .room3d .basin { fill: var(--stage-fixture); stroke: var(--stage-fixture-line); stroke-width: 0.5; }

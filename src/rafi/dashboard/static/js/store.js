@@ -34,7 +34,7 @@
     loaded: false, // 처음 읽기를 마쳤는지. 그 전에는 "경보 없음" 대신 "-"를 보인다
     roomId: null,
     room: null,
-    rooms: {}, // 칸 id → 칸. 화면은 첫 칸만 그리지만, 경보 제목은 경보의 칸 이름을 쓴다 (RF 5+1에서 칸 2 경보)
+    rooms: {}, // 칸 id → 칸 정보. 경보마다 자기 칸을 찾을 때 쓴다 (서버 설정에 칸이 여럿일 수 있다)
     devices: new Map(),
     // room → { occupied: true | false | null }. null은 레이더 재실 정보가 끊긴 것 (표시하지 않음)
     occupancy: new Map(),
@@ -77,9 +77,9 @@
   }
 
   function setSnapshot(rooms, devices, alerts, occupancy = [], demo = null) {
-    // M2는 칸 하나만 표시한다
-    [state.roomId, state.room] = Object.entries(rooms)[0] || [null, null];
     state.rooms = rooms || {};
+    // 머리글과 공간 보기는 대표 칸 하나를 쓴다. 경보는 roomOf()로 자기 칸을 찾는다
+    [state.roomId, state.room] = Object.entries(state.rooms)[0] || [null, null];
     state.devices = new Map(devices.map((d) => [d.device_id, d]));
     state.occupancy = new Map(occupancy.map((o) => [o.room, o]));
     if (demo) state.demo = demo;
@@ -134,7 +134,10 @@
   // 서버의 cleaning.updated 또는 저장 응답. 칸 정보의 청소 시간대도 같이 바꾼다
   function putCleaning(schedule) {
     state.cleaning = schedule;
-    if (state.room) state.room = { ...state.room, cleaning_windows: schedule.windows };
+    if (state.room) {
+      state.room = { ...state.room, cleaning_windows: schedule.windows };
+      if (state.roomId) state.rooms[state.roomId] = state.room;
+    }
     notify({ kind: "cleaning" });
   }
 
@@ -207,6 +210,11 @@
     }
   }
 
+  // 경보가 난 칸. 서버 설정에 없는 칸이면 대표 칸으로 둔다
+  function roomOf(alert) {
+    return (alert && state.rooms[alert.room]) || state.room;
+  }
+
   function unackedAlerts() {
     return [...state.alerts.values()].filter((a) => a.status === "unacked").sort(byPriority);
   }
@@ -227,6 +235,7 @@
     setDemo,
     setShowDevices,
     roomOccupied,
+    roomOf,
     putCleaning,
     setDevices,
     setConnected,

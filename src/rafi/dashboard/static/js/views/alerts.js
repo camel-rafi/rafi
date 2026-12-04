@@ -330,7 +330,7 @@
     const item = element("li", `alert ${alert.status}`);
 
     const head = element("div", "head");
-    head.append(gradeBadge(alert.grade), link(`#/alerts/${alert.alert_id}`, "where", where(alert, state.room)));
+    head.append(gradeBadge(alert.grade), link(`#/alerts/${alert.alert_id}`, "where", where(alert, store.roomOf(alert))));
     if (store.isOngoing(alert.alert_id)) head.append(ongoingTag(alert));
     if (alert.in_cleaning_window) head.append(element("span", "tag", "청소 시간대"));
     head.append(timeLabel(alert.started_at));

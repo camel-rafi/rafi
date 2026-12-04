@@ -73,7 +73,7 @@
         live.current = pose.createLive("지금 자세 (실시간)",
           "사건이 끝나면 이 자리가 자세 다시 보기로 바뀝니다.");
       }
-      live.current.setRoom(store.state.room, alert.roi, alert.grade);
+      live.current.setRoom(store.roomOf(alert), alert.roi, alert.grade);
       panels.push({ group: null, node: live.current.node, player: null });
       return panels;
     }
@@ -104,7 +104,7 @@
     }
     if (!players.has(key)) players.set(key, pose.createPlayer(result.clip, { demo: result.demo }));
     const player = players.get(key);
-    player.setEvent(group, store.state.room, alert.roi, alert.grade);
+    player.setEvent(group, store.roomOf(alert), alert.roi, alert.grade);
     panels.push({ group, node: player.node, player });
     return panels;
   }
@@ -137,7 +137,7 @@
     const meta = [`경보 #${alert.alert_id}`, `${dateTime(alert.started_at)} 시작`, `마지막 갱신 ${dateTime(alert.updated_at)}`];
     head.append(
       tags,
-      element("h1", "", where(alert, state.room)),
+      element("h1", "", where(alert, store.roomOf(alert))),
       element("p", "muted", meta.join(" · ")),
       ackControls(alert, state.acking.get(alert.alert_id), store.ack),
     );

@@ -165,7 +165,8 @@
   // 한 경보에 레이더 사건이 여럿일 수 있다: 같은 구역에서 융합 시간창(120초) 안에 다시 일어난 사건은
   // 서버가 같은 경보에 붙인다. 이때는 "레이더 사건 1, 2"로 나눠 보인다.
   // event_id가 없는 예전 근거는 구간이 이어지면(SAME_EVENT_GAP_MS 안) 같은 사건으로 본다.
-  // RF는 이어지는 전송마다 한 번만 판단하므로 하나하나가 다른 근거다. 묶지 않는다.
+  // RF도 사건이 이어지는 동안 10초마다 같은 event_id로 갱신을 보내므로 레이더와 같게 묶는다.
+  // event_id가 없는 RF 근거는 묶지 않고 하나씩 보인다.
   // 서버는 근거를 받은 순서대로 주므로 뒤에 있을수록 최근 것이다. 묶음은 사건 시작 순서로 보인다.
   const SAME_EVENT_GAP_MS = 2000; // 레이더 탐지기의 merge_gap_s와 같은 값
 
@@ -174,18 +175,17 @@
     const byEventId = new Map();
     let lastRadar = null;
     for (const e of evidence) {
-      if (e.source !== "radar") {
-        groups.push(newGroup(e, `${e.source}-${groups.length}`));
-        continue;
-      }
+      const isRadar = e.source === "radar";
+      // 사건 번호는 장비마다 따로 매기므로 장비 이름을 앞에 붙여 서로 섞이지 않게 한다
+      const eventKey = e.event_id ? `${e.source}|${e.event_id}` : null;
       let group = null;
-      if (e.event_id) group = byEventId.get(e.event_id) || null;
-      else if (continuesWithoutId(lastRadar, e)) group = lastRadar;
+      if (eventKey) group = byEventId.get(eventKey) || null;
+      else if (isRadar && continuesWithoutId(lastRadar, e)) group = lastRadar;
 
       if (!group) {
-        group = newGroup(e, e.event_id || `radar-${groups.length}`);
+        group = newGroup(e, eventKey || `${e.source}-${groups.length}`);
         groups.push(group);
-        if (e.event_id) byEventId.set(e.event_id, group);
+        if (eventKey) byEventId.set(eventKey, group);
       } else {
         group.history.unshift(group.latest); // 이전 갱신은 최근 것부터
         group.latest = e;
@@ -193,7 +193,7 @@
         if (new Date(e.event_start) < new Date(group.start)) group.start = e.event_start;
         if (new Date(e.event_end) > new Date(group.end)) group.end = e.event_end;
       }
-      lastRadar = group;
+      if (isRadar) lastRadar = group;
     }
     groups.sort((a, b) => new Date(a.start) - new Date(b.start)); // 시작 순서 (같으면 받은 순서)
     const radar = groups.filter((g) => g.source === "radar");
