@@ -160,6 +160,36 @@ def test_multi_room_rssi_decides_alert_room(tmp_path, monkeypatch):
         assert any(r.startswith("칸 stall-3") for r in alert["evidence"][0]["reasons"])
 
 
+
+def test_camera_move_makes_new_alert_in_new_room(tmp_path, monkeypatch):
+    """rf_room.move_db를 켜면 카메라가 옆 칸으로 옮겨 갈 때 새 칸에 새 경보가 생기고, 원래 칸 경보에는 이동이 남는다."""
+    monkeypatch.delenv("RAFI_RF_WS", raising=False)
+    config = yaml.safe_load(REPO_CONFIG.read_text(encoding="utf-8"))
+    config["rooms"]["stall-2"] = {**config["rooms"]["stall-1"], "name": "칸 2"}
+    config["rf_sensors"] = {"pi-1": {"scan-c": {"room": "stall-1"}, "rssi-2": {"room": "stall-2"}}}
+    config["rf_room"] = {"move_db": 3, "move_ticks": 3, "move_window": 4, "move_hold_sec": 30}
+    config["rf_ws"] = str((REPO_CONFIG.parent / "rf_ws.yaml").resolve())
+    path = tmp_path / "rafi.yaml"
+    path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+
+    def stalls(stall1, stall2):
+        return [{**CAMERA, "sensor": "scan-c", "rssi_tx": stall1}, {**CAMERA, "sensor": "rssi-2", "rssi_tx": stall2}]
+
+    t = ticks(60)
+    with TestClient(create_app(path, tmp_path / "rafi.db")) as client:
+        for at in t[:30]:
+            client.post(MESSAGES, json=links_message(at, stalls(-40, -60)))
+        for at in t[30:]:
+            client.post(MESSAGES, json=links_message(at, stalls(-62, -38)))
+        alerts = {a["room"]: a for a in client.get("/api/v1/alerts").json()}
+    assert set(alerts) == {"stall-1", "stall-2"}
+    last_reasons = alerts["stall-1"]["evidence"][-1]["reasons"]
+    assert any(r.startswith("칸 이동: ") for r in last_reasons)
+    new_ids = {e["event_id"] for e in alerts["stall-2"]["evidence"]}
+    old_ids = {e["event_id"] for e in alerts["stall-1"]["evidence"]}
+    assert len(new_ids) == 1 and not new_ids & old_ids
+    assert alerts["stall-2"]["started_at"] > alerts["stall-1"]["started_at"]  # 새 칸 경보는 옮긴 뒤에 시작
+
 def test_status_with_roles_and_follow(client):
     payload = {
         "sensor_ok": True,

@@ -208,3 +208,82 @@ def test_latest_scores_show_room_rssi():
     feed(judge, ticks(1), [link(sensor="scan-c", rssi_tx=-70), link(sensor="rssi-3", rssi_tx=-45)])
     [score] = judge.latest["pi-1"][1]
     assert score.rooms == {"stall-1": -70, "stall-3": -45}
+
+
+# ---------- 사건 중 칸 이동 (rf_room.move_db) · 최신 틱 근거
+
+STALLS = {("pi-1", "scan-c"): "stall-1", ("pi-1", "rssi-2"): "stall-2"}
+
+
+def two_stalls(stall1: float, stall2: float, **changes) -> list[dict]:
+    return [link(sensor="scan-c", rssi_tx=stall1, **changes), link(sensor="rssi-2", rssi_tx=stall2, **changes)]
+
+
+def move_rule(**changes):
+    from rafi.rf.judge_ws import RoomRule
+
+    return RoomRule(**{"move_db": 3, "move_ticks": 3, "move_window": 4, "move_hold_sec": 0, **changes})
+
+
+def test_room_stays_by_default_after_camera_moves():
+    from rafi.rf.judge_ws import RoomRule
+
+    judge = WsJudge(DEFAULT_PARAMS, STALLS, RoomRule())
+    t = ticks(30)
+    out = feed(judge, t[:10], two_stalls(-40, -60)) + feed(judge, t[10:], two_stalls(-62, -38))
+    assert {room for _, room in out} == {"stall-1"}  # 예전과 같다: 시작한 칸에 머문다
+    assert len({d.event_id for d, _ in out}) == 1
+
+
+def test_camera_move_ends_event_and_starts_new_one_in_new_room():
+    judge = WsJudge(DEFAULT_PARAMS, STALLS, move_rule())
+    t = ticks(30)
+    before = feed(judge, t[:10], two_stalls(-40, -60))
+    assert {room for _, room in before} == {"stall-1"}
+    first_id = before[0][0].event_id
+
+    waiting = feed(judge, t[10:12], two_stalls(-62, -38))  # 이동 표 2개: 아직 안 옮긴다 (정기 갱신만)
+    assert all(d.event_id == first_id and room == "stall-1" for d, room in waiting)
+    [(old, old_room), (new, new_room)] = feed(judge, t[12:13], two_stalls(-62, -38))  # 3개째
+    assert (old.event_id, old_room) == (first_id, "stall-1")
+    assert any(r.startswith("칸 이동: ") and "stall-2에서 새 사건" in r for r in old.reasons)
+    assert new_room == "stall-2" and new.event_id != first_id
+    assert new.event_start == t[12] - timedelta(seconds=30)  # 새 사건은 옮긴 틱의 창에서 시작한다
+    assert any(r.startswith("칸 stall-2: stall-1에서 옮겨 옴") for r in new.reasons)
+
+    after = feed(judge, t[13:], two_stalls(-62, -38))
+    assert after and all(d.event_id == new.event_id and room == "stall-2" for d, room in after)
+
+
+def test_small_or_scattered_lead_does_not_move():
+    judge = WsJudge(DEFAULT_PARAMS, STALLS, move_rule())
+    t = ticks(40)
+    out = feed(judge, t[:6], two_stalls(-50, -60))
+    out += feed(judge, t[6:20], two_stalls(-55, -53))  # 2번 칸이 2 dB만 앞섬 (기준 3 dB 미만)
+    for i, at in enumerate(t[20:]):  # 3 dB 이상 앞선 틱이 4틱 중 2틱뿐
+        out += feed(judge, [at], two_stalls(-60, -50) if i % 2 else two_stalls(-50, -60))
+    assert {room for _, room in out} == {"stall-1"}
+    assert len({d.event_id for d, _ in out}) == 1
+
+
+def test_room_is_held_for_move_hold_sec():
+    judge = WsJudge(DEFAULT_PARAMS, STALLS, move_rule(move_hold_sec=30))
+    t = ticks(40)
+    start = feed(judge, t[:2], two_stalls(-40, -60))  # 사건 시작 (t[1])
+    moved = feed(judge, t[2:], two_stalls(-62, -38))
+    switch = [d for d, room in moved if room == "stall-2"][0]
+    assert {d.event_id for d, room in start} != {switch.event_id}
+    switch_tick = switch.event_end
+    assert (switch_tick - t[1]).total_seconds() >= 30  # 시작 뒤 30초 동안은 옮기지 않았다
+
+
+def test_evidence_follows_latest_tick_but_score_keeps_best():
+    judge = WsJudge(DEFAULT_PARAMS)
+    t = ticks(12)
+    feed(judge, t[:2], [link()])
+    out = feed(judge, t[2:], [link(rate=60.0, rev_rate=10.0, floor3=0.2)])  # 송신량이 줄고 지속성 점수를 잃었다
+    detection, _ = out[-1]
+    assert any("송신량 60 pps" in r for r in detection.reasons)
+    assert any("최근 5점" in r and "최고 5.5/5.5점" in r for r in detection.reasons)
+    first, _ = feed(WsJudge(DEFAULT_PARAMS), t[:2], [link()])[0]
+    assert detection.score == first.score  # 판단 점수는 최고점을 쓴다 (갱신마다 흔들리지 않게)
