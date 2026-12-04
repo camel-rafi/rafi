@@ -1406,3 +1406,75 @@ body { background: var(--page-bg); }
 .pose-live .panel-head .chip { margin-left: auto; }
 .pose-live-slot:empty { display: none; }
 .pose-live-slot { margin: 0 0 12px; }
+
+/* ---------- 실험 기록 ---------- */
+.experiment-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.experiment-bar[hidden] { display: none; }
+.experiment-live { display: inline-flex; align-items: center; gap: 6px; color: var(--bad-text); font-weight: 700; }
+.experiment-live .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; animation: experiment-blink 1.2s steps(2, start) infinite; }
+.experiment-elapsed { font-variant-numeric: tabular-nums; }
+@keyframes experiment-blink { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .experiment-live .dot { animation: none; } }
+.experiment-form { display: flex; flex: 1 1 320px; gap: 8px; }
+.experiment-input,
+.experiment-memo textarea {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.experiment-input { flex: 1; min-width: 0; }
+.experiment-memo { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.experiment-memo textarea { padding: 8px 10px; resize: vertical; }
+.experiment-notes { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.experiment-bar .experiment-notes { flex-basis: 100%; color: var(--muted); }
+.experiment-bar .experiment-notes:empty, .experiment-error:empty { display: none; }
+.experiment-bar .experiment-error { flex-basis: 100%; margin: 0; }
+.experiment-note-time { margin-right: 6px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.settings.experiment { margin-top: 16px; }
+.experiment-now { display: grid; gap: 8px; margin-top: 8px; }
+.experiment-info { margin: 0; }
+.experiment-now .settings-actions { margin-top: 0; padding-top: 0; border-top: 0; }
+.experiment-past-title { margin: 20px 0 8px; font-size: 1rem; }
+.experiment-past { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.experiment-past-item { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.experiment-past-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.experiment-id { margin-left: auto; font-variant-numeric: tabular-nums; }
+.experiment-memo-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.experiment-past-notes summary { cursor: pointer; color: var(--accent); font-size: 0.85rem; }
+.experiment-past-notes .experiment-notes { display: grid; margin-top: 6px; }
+.experiment-bar [hidden] { display: none; }
+.experiment-points-down { background: var(--bad-bg); color: var(--bad-text); }
+
+/* ---------- 재생 (python -m rafi.replay 서버에서만) ---------- */
+.replay-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 8px 24px;
+  background: var(--accent);
+  color: var(--surface);
+}
+.replay-bar[hidden], .replay-bar [hidden] { display: none; }
+.replay-status { font-weight: 700; }
+.replay-status::before { content: "▶ "; }
+.replay-bar[data-status="done"] .replay-status::before,
+.replay-bar[data-status="stopped"] .replay-status::before { content: "■ "; }
+.replay-position { font-variant-numeric: tabular-nums; font-weight: 700; }
+.replay-source { opacity: 0.85; }
+.replay-memo { flex: 1 1 240px; }
+.replay-bar .replay-notes { flex-basis: 100%; }
+.replay-bar .replay-notes:empty { display: none; }
+.replay-bar .experiment-note-time { color: inherit; opacity: 0.8; }

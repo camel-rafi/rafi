@@ -42,6 +42,10 @@
     acking: new Map(), // alert_id → "pending" | "failed"
     // 시연 모드 { enabled, running } (서버를 다시 켜면 꺼진다)
     demo: { enabled: false, running: null },
+    // 실험 기록 { recording, session } (서버 메모리. 서버를 다시 켜면 꺼진다)
+    experiment: { recording: false, session: null },
+    // 재생 서버일 때만 값이 있다 { recording_id, memo, status, started_at, duration_s, notes }
+    replay: null,
     // 장비 화면(메뉴·바로가기)을 보일지. 설정 화면에서 바꾸고 이 브라우저에 저장한다. 기본은 숨김
     showDevices: loadShowDevices(),
     // 가장 최근 실시간 자세 { frame, at } (서버의 pose.frame). 연동을 안 켰으면 계속 null
@@ -165,6 +169,18 @@
     notify({ kind: "demo" });
   }
 
+  // 서버의 experiment.updated 또는 기록 버튼의 응답
+  function setExperiment(experiment) {
+    state.experiment = experiment;
+    notify({ kind: "experiment" });
+  }
+
+  // 서버의 replay.updated (재생 서버에서만 온다)
+  function setReplay(replay) {
+    state.replay = replay;
+    notify({ kind: "replay" });
+  }
+
   function putOccupancy(occupancy) {
     state.occupancy.set(occupancy.room, occupancy);
     notify({ kind: "occupancy" });
@@ -233,6 +249,8 @@
     putDevice,
     putOccupancy,
     setDemo,
+    setExperiment,
+    setReplay,
     setShowDevices,
     roomOccupied,
     roomOf,

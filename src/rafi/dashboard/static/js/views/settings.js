@@ -219,10 +219,12 @@
     mountThemeToggle(root);
     mountDevicesToggle(root);
     const demo = mountDemo(root);
+    const experiment = RaFi.views.experiment.mountPanel(root);
     return {
       update(change) {
         update(change);
         demo.update(change);
+        experiment.update(change);
       },
     };
   }
