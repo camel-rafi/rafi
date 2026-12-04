@@ -39,6 +39,7 @@ class Settings:
     bg_mode: str = "learn"  # learn(시작 후 N초 배우기) / folder(빈 칸 녹화 폴더)
     learn_s: float = 20.0
     bg_folder: str = ""
+    bg_min_rate: float = 0.10  # 빈 칸 녹화 프레임의 이 비율 이상 찍힌 10 cm 칸만 배경. 낮추면 흔들리는 반사도 배경에 들어간다
     room: str = "stall-1"
     device_id: str = "radar-1"
     post: str = ""  # 비우면 서버로 안 보냄
@@ -94,14 +95,14 @@ def run_session(s: Settings, stop: threading.Event, emit: Callable[[str, object]
         if s.bg_mode == "folder":
             if not Path(s.bg_folder).is_dir():
                 raise FileNotFoundError(f"빈 칸 녹화 폴더가 없음: {s.bg_folder}")
-            bg_codes = background_codes(stall_path, s.bg_folder, s.out_dir)
-            emit("log", f"배경 칸 {len(bg_codes)}개 (빈 칸 녹화에서)")
+            bg_codes = background_codes(stall_path, s.bg_folder, s.out_dir, min_rate=s.bg_min_rate)
+            emit("log", f"배경 칸 {len(bg_codes)}개 (빈 칸 녹화에서, 기준 {s.bg_min_rate:g})")
             if len(bg_codes) == 0:
                 emit("log", "주의: 그 폴더에서 빈 칸 녹화(칸 설정 empty_files)를 못 찾아 배경 없이 탐지함")
         else:
             emit("log", f"배경 배우는 중: {s.learn_s:.0f}초 동안 칸을 비워 두세요")
             emit("learning", s.learn_s)
-            bg_codes = learn_background(frames, s.learn_s)
+            bg_codes = learn_background(frames, s.learn_s, min_rate=s.bg_min_rate)
             emit("log", f"배경 칸 {len(bg_codes)}개 배움")
         if stop.is_set():
             return

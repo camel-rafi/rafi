@@ -8,6 +8,7 @@ r"""RaFi 실시간 레이더 탐지기 실행 (레이더 PC에서)
 배경 (빈 칸에 늘 찍히는 벽·비품 반사 빼기, 하나 고르기)
   --bg-folder 녹화폴더       그 폴더의 빈 칸 녹화(stall json의 empty_files)로 만듦 (11-02 칸이면 이것)
   --learn-bg 20              시작 후 20초 동안 칸이 비어 있다고 보고 그때 배경을 배움 (새 칸에 설치할 때)
+  --bg-min-rate 0.02         배경으로 칠 기준 (기본 0.10). 빈 칸에서도 위치가 흔들리는 고정 반사가 오탐을 내면 낮춘다
 
 출력
   화면에 경보 한 줄씩 (항상), --jsonl 파일에 모든 메시지, --post 주소로 HTTP POST (서버가 정해지면)
@@ -41,6 +42,8 @@ def main():
     bg = ap.add_mutually_exclusive_group(required=True)
     bg.add_argument("--bg-folder", help="빈 칸 녹화가 있는 폴더")
     bg.add_argument("--learn-bg", type=float, help="시작 후 이 초 동안 빈 칸으로 보고 배경을 배움")
+    ap.add_argument("--bg-min-rate", type=float, default=0.10,
+                    help="배경으로 칠 기준: 빈 칸 프레임 중 이 비율 이상 찍힌 칸 (기본 0.10, 낮추면 배경이 넓어짐. 예: 0.02)")
     ap.add_argument("--room", default="stall-1")
     ap.add_argument("--device-id", default="radar-1")
     ap.add_argument("--jsonl", default=None, help="모든 메시지를 저장할 파일")
@@ -51,7 +54,7 @@ def main():
 
     s = Settings(source="replay" if a.replay else "radar", host=a.host or "", port=a.port, replay=a.replay or "",
                  speed=a.speed, stall=a.stall, bg_mode="folder" if a.bg_folder else "learn",
-                 learn_s=a.learn_bg or 0.0, bg_folder=a.bg_folder or "", room=a.room, device_id=a.device_id,
+                 learn_s=a.learn_bg or 0.0, bg_folder=a.bg_folder or "", bg_min_rate=a.bg_min_rate, room=a.room, device_id=a.device_id,
                  post=a.post or "", pose_url=a.pose_url or "", jsonl=a.jsonl or "", out_dir="out/rt")
     printer = PrintSink(quiet=a.quiet)
 

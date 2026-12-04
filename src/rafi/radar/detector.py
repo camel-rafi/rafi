@@ -350,7 +350,8 @@ class Detector:
 
         def shelf_reason(d, hr=hr):
             return f"선반 아래 선 머리 {d:.1f}초 (머리 {hr['head'][0]:.2f} m, 뒷벽에서 {hr['head'][2]:.2f} m)"
-        shelf_ok = hr["shelf"] and not (self.seated and hp.get("shelf_skip_seated", False))  # (2026-11-12) 앉은 머리 제외
+        shelf_ok = (hr["shelf"] and hp.get("shelf_enabled", True)
+                    and not (self.seated and hp.get("shelf_skip_seated", False)))  # (2026-11-12) 앉은 머리 제외
         out += self._track("under_shelf", shelf_ok, t, float(hp["shelf_alarm_s"]), shelf_reason if shelf_ok else None,
                            key="under_shelf#head", kind="머리")
 

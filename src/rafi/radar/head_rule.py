@@ -34,6 +34,7 @@ DEFAULT = {
     "shelf_min_height": 1.30,
     "shelf_max_y": 0.40,
     "shelf_alarm_s": 3.0,
+    "shelf_enabled": True,  # False면 선반 아래 선 머리 경보를 내지 않는다 (시험으로 이 규칙만 뺄 때)
     "shelf_max_drop": None,  # (2026-11-12) 서 있던 높이보다 이만큼 넘게 낮으면 선반 판단에서 뺌(깊게 숙임·앉음). None = 안 씀
     "shelf_skip_seated": False,  # (2026-11-12) Detector가 '앉음'으로 본 동안은 선반 판단에서 뺌
     "shelf_max_rise": 0.10,  # 서 있던 높이보다 이만큼 넘게 높으면 올라선 것(환풍기)으로 보고 선반 판단에서 뺌
