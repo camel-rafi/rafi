@@ -200,6 +200,12 @@ rf_room:
   compare_ticks: 2
   wait_sec: 12
   margin_db: 6
+  # 칸 이동: 사건 중 다른 칸이 3 dB 이상 앞선 틱이 최근 비교 4틱 중 3틱이면 원래 칸 사건을 끝내고 새 칸에서 새 사건.
+  # 12/02 R7: 카메라 칸이 1번 칸일 때 4~7 dB, 2번 칸일 때 18~26 dB 앞섬. 끄려면 move_db: 0
+  move_db: 3
+  move_ticks: 3
+  move_window: 4
+  move_hold_sec: 30
 device_timeout_sec: 30
 fusion_window_sec: 120
 cleaning_windows:
