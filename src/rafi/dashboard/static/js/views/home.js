@@ -161,7 +161,7 @@
     tags.append(gradeBadge(alert.grade, { source: true }));
     if (store.isOngoing(alert.alert_id)) tags.append(ongoingTag(alert));
     if (alert.in_cleaning_window) tags.append(element("span", "tag", "청소 시간대"));
-    main.append(tags, link(`#/alerts/${alert.alert_id}`, "act-where", where(alert, state.room)));
+    main.append(tags, link(`#/alerts/${alert.alert_id}`, "act-where", where(alert, store.roomOf(alert))));
 
     const side = element("div", "act-side");
     side.append(timeLabel(alert.started_at, "elapsed"), ackControls(alert, state.acking.get(alert.alert_id), store.ack));

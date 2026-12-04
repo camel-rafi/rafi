@@ -80,20 +80,25 @@
       const size = room.size_cm;
       const project = projector(view, size);
       const faces = [];
+      // layers.room이 false면 칸·기물·구역을 그리지 않고 사람만 그린다 (경보 상세의 '자세 보기' 칸).
+      // 그래도 칸 크기는 그대로 써서 보는 각도와 크기를 '칸 보기'와 맞춘다
+      const showRoom = layers.room !== false;
 
       // 칸: 바닥, 뒷벽·양쪽 칸막이(반투명), 천장 테두리. 칸 전체(stall) 경보는 벽 색으로 알린다
-      const stallGrade = grades.get("stall") || "";
-      const roomFaces = boxFaces({ x_cm: [0, size.x], y_cm: [0, size.y], z_cm: [0, size.z] });
-      // 바닥과 줄눈은 항상 가장 먼저 그린다. 큰 면 하나라 깊이 정렬에 맡기면 기물 뒤쪽 절반을 덮는다
-      const floor = face(project, roomFaces[0], "floor");
-      floor.depth = FLOOR_DEPTH;
-      faces.push(floor);
-      faces.push(face(project, roomFaces[2], `wall ${stallGrade}`));
-      faces.push(face(project, roomFaces[4], `wall side ${stallGrade}`));
-      faces.push(face(project, roomFaces[5], `wall side ${stallGrade}`));
-      faces.push(face(project, roomFaces[1], "ceiling"));
+      if (showRoom) {
+        const stallGrade = grades.get("stall") || "";
+        const roomFaces = boxFaces({ x_cm: [0, size.x], y_cm: [0, size.y], z_cm: [0, size.z] });
+        // 바닥과 줄눈은 항상 가장 먼저 그린다. 큰 면 하나라 깊이 정렬에 맡기면 기물 뒤쪽 절반을 덮는다
+        const floor = face(project, roomFaces[0], "floor");
+        floor.depth = FLOOR_DEPTH;
+        faces.push(floor);
+        faces.push(face(project, roomFaces[2], `wall ${stallGrade}`));
+        faces.push(face(project, roomFaces[4], `wall side ${stallGrade}`));
+        faces.push(face(project, roomFaces[5], `wall side ${stallGrade}`));
+        faces.push(face(project, roomFaces[1], "ceiling"));
+      }
 
-      if (layers.fixtures) {
+      if (showRoom && layers.fixtures) {
         const camera = [Math.sin(view.yaw) * Math.cos(view.pitch), Math.cos(view.yaw) * Math.cos(view.pitch), Math.sin(view.pitch)]; // 칸에서 보는 쪽
         const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         for (const [id, fixture] of Object.entries(room.fixtures)) {
@@ -105,21 +110,25 @@
           }
         }
       }
-      // 바닥 줄눈도 공간 좌표로 투영한다.
-      const seam = (corners) => Object.assign(face(project, corners, "tile-seam"), { depth: FLOOR_DEPTH - 1 });
-      for (let x = 25; x < size.x; x += 25) faces.push(seam([[x, 0, 0.1], [x + 0.3, 0, 0.1], [x + 0.3, size.y, 0.1], [x, size.y, 0.1]]));
-      for (let y = 25; y < size.y; y += 25) faces.push(seam([[0, y, 0.1], [size.x, y, 0.1], [size.x, y + 0.3, 0.1], [0, y + 0.3, 0.1]]));
+      if (showRoom) {
+        // 바닥 줄눈도 공간 좌표로 투영한다.
+        const seam = (corners) => Object.assign(face(project, corners, "tile-seam"), { depth: FLOOR_DEPTH - 1 });
+        for (let x = 25; x < size.x; x += 25) faces.push(seam([[x, 0, 0.1], [x + 0.3, 0, 0.1], [x + 0.3, size.y, 0.1], [x, size.y, 0.1]]));
+        for (let y = 25; y < size.y; y += 25) faces.push(seam([[0, y, 0.1], [size.x, y, 0.1], [size.x, y + 0.3, 0.1], [0, y + 0.3, 0.1]]));
 
-      for (const [zoneId, zone] of Object.entries(room.zones)) {
-        if (zoneId === "stall") continue; // 칸 전체는 상자 대신 벽 색으로
-        const grade = grades.get(zoneId) || "";
-        const isSelected = zoneId === selected;
-        if (!grade && !isSelected && !layers.zones) continue;
-        const className = `zone ${grade} ${isSelected ? "selected" : ""}`;
-        for (const corners of boxFaces(zone)) faces.push(face(project, corners, className));
+        for (const [zoneId, zone] of Object.entries(room.zones)) {
+          if (zoneId === "stall") continue; // 칸 전체는 상자 대신 벽 색으로
+          const grade = grades.get(zoneId) || "";
+          const isSelected = zoneId === selected;
+          if (!grade && !isSelected && !layers.zones) continue;
+          const className = `zone ${grade} ${isSelected ? "selected" : ""}`;
+          for (const corners of boxFaces(zone)) faces.push(face(project, corners, className));
+        }
       }
 
-      if (pose && pose.frame[1]) {
+      // 자세 그리기: 기본은 몸통 면(bodyMesh), scene.poseStyle이 "joints"면 관절·뼈 선만 그린다
+      const jointStyle = scene.poseStyle === "joints";
+      if (pose && pose.frame[1] && !jointStyle) {
         for (const part of bodyMesh(pose.clip, pose.frame, room)) {
           const f = face(project, part.points, part.material);
           f.shade = part.shade;
@@ -137,17 +146,18 @@
         return node;
       });
 
-      if (layers.sensor) nodes.push(...sensorLight(room, size, project)); // 감지 범위는 빛처럼 면 위에 겹쳐 그린다
+      if (pose && pose.frame[1] && jointStyle) nodes.push(...bodyLines(pose.clip, pose.frame, room, project));
+      if (showRoom && layers.sensor) nodes.push(...sensorLight(room, size, project)); // 감지 범위는 빛처럼 면 위에 겹쳐 그린다
 
       // 장비와 이름표는 면 위에 그린다
-      for (const [deviceId, device] of Object.entries(room.devices)) {
+      for (const [deviceId, device] of (showRoom ? Object.entries(room.devices) : [])) {
         if (!device.position_cm) continue;
         const { x, y, z } = device.position_cm;
         const point = project(x, y, z);
         nodes.push(svgElement("circle", { cx: point.sx, cy: point.sy, r: 6, class: "radar" }));
         nodes.push(label(project(x, y, z + 8), KIND[device.kind] || deviceId, "device-name"));
       }
-      const namedZones = Object.entries(room.zones)
+      const namedZones = (showRoom ? Object.entries(room.zones) : [])
         .filter(([zoneId]) => zoneId !== "stall" && (zoneId === selected || grades.has(zoneId)))
         .map(([zoneId, zone]) => ({ zoneId, zone }));
       for (const { zoneId, zone } of namedZones) {
@@ -157,7 +167,7 @@
         const name = grade ? `${GRADE[grade].code} ${zone.name}` : zone.name;
         nodes.push(label(project(mid(zone.x_cm), mid(zone.y_cm), zone.z_cm[1]), name, `zone-name ${grade}`));
       }
-      if (layers.fixtures) {
+      if (showRoom && layers.fixtures) {
         for (const fixture of Object.values(room.fixtures)) {
           // 강조한 구역과 겹치는 기물은 이름을 숨겨 구역 이름이 읽히게 한다 (평면도와 같은 규칙)
           // 칸 폭 전체에 걸친 구역(높은 곳, 선반 아래)까지 따지면 기물 이름이 거의 다 사라지므로 작은 구역만 따진다
@@ -291,6 +301,82 @@
       }
     }
     return parts;
+  }
+
+  // 관절 좌표 형식: 뼈는 선, 관절은 점으로만 그린다.
+  // 위 bodyMesh(몸통 면)는 지우지 않고 그대로 둔다 - scene.poseStyle로 어느 쪽을 쓸지 고른다.
+  // 머리는 측정 관절이 아니다. 어디가 위쪽인지 알아보라고 몸통 축 위에 임의로 달아 둔 것이다
+  // (치수는 bodyMesh와 같게 맞췄다). 실제로 잰 위치가 아니므로 머리에는 관절 점을 찍지 않는다.
+  const NECK_CM = 6;     // 어깨 가운데 → 목
+  const HEAD_UP_CM = 10; // 목 → 머리 중심
+  const HEAD_R_CM = 8;   // 머리 반지름 (사람 머리 폭의 절반쯤)
+  const NAME_BONES = [
+    ["left_shoulder", "right_shoulder"], ["left_hip", "right_hip"],
+    ["left_shoulder", "left_hip"], ["right_shoulder", "right_hip"],
+    ["left_shoulder", "left_elbow"], ["left_elbow", "left_wrist"],
+    ["right_shoulder", "right_elbow"], ["right_elbow", "right_wrist"],
+    ["left_hip", "left_knee"], ["left_knee", "left_ankle"],
+    ["right_hip", "right_knee"], ["right_knee", "right_ankle"],
+  ];
+
+  function bodyLines(clip, frame, room, project) {
+    const raw = posePoints(clip, frame, room); // cm 좌표 (머리 위치를 몸통 축으로 계산할 때 쓴다)
+    if (!raw.length) return [];
+    const pts = raw.map(([x, y, z]) => project(x, y, z));
+    const confidence = frame[2];
+    const sure = (i) => !confidence || confidence[i] === "1";
+    // 클립이 뼈 목록을 주면 그대로 쓰고, 없으면 관절 이름으로 짝을 만든다
+    const bones = clip.bones || NAME_BONES
+      .map(([a, b]) => [clip.joints.indexOf(a), clip.joints.indexOf(b)])
+      .filter(([a, b]) => a >= 0 && b >= 0);
+    const nodes = [];
+    for (const [a, b] of bones) {
+      if (!pts[a] || !pts[b]) continue;
+      nodes.push(svgElement("line", {
+        x1: pts[a].sx.toFixed(1), y1: pts[a].sy.toFixed(1),
+        x2: pts[b].sx.toFixed(1), y2: pts[b].sy.toFixed(1),
+        class: `pose-bone${sure(a) && sure(b) ? "" : " weak"}`,
+      }));
+    }
+    // 머리: 어깨 가운데에서 몸통 축(엉덩이 → 어깨)을 따라 목 NECK_CM, 그 위 HEAD_UP_CM에 중심
+    const at = (name) => raw[clip.joints.indexOf(name)];
+    const mid3 = (a, b) => a.map((v, i) => (v + b[i]) / 2);
+    const ls = at("left_shoulder"), rs = at("right_shoulder");
+    const lh = at("left_hip"), rh = at("right_hip");
+    if (ls && rs && lh && rh) {
+      const shoulders = mid3(ls, rs), hips = mid3(lh, rh);
+      const unit3 = (v) => { const n = Math.hypot(...v) || 1; return v.map((x) => x / n); };
+      const up = unit3(shoulders.map((v, i) => v - hips[i]));
+      const across = unit3(rs.map((v, i) => v - ls[i]));
+      const move = (from, dir, cm) => from.map((v, i) => v + dir[i] * cm);
+      const neck = move(shoulders, up, NECK_CM);
+      const center = move(neck, up, HEAD_UP_CM);
+      const p = ([x, y, z]) => project(x, y, z);
+      const pShoulders = p(shoulders), pNeck = p(neck), pCenter = p(center);
+      nodes.push(svgElement("line", {
+        x1: pShoulders.sx.toFixed(1), y1: pShoulders.sy.toFixed(1),
+        x2: pNeck.sx.toFixed(1), y2: pNeck.sy.toFixed(1), class: "pose-bone",
+      }));
+      // 반지름도 같이 투영해 몸과 같은 비율로 커지고 작아지게 한다. 몸통 축과 어깨 축 둘을 재서
+      // 큰 쪽을 쓴다 (한 축이 화면과 나란하면 짧게 투영돼 머리가 납작해 보인다)
+      const span = (dir) => {
+        const q = p(move(center, dir, HEAD_R_CM));
+        return Math.hypot(q.sx - pCenter.sx, q.sy - pCenter.sy);
+      };
+      const r = Math.max(span(up), span(across)) || 8;
+      nodes.push(svgElement("circle", {
+        cx: pCenter.sx.toFixed(1), cy: pCenter.sy.toFixed(1), r: r.toFixed(1), class: "pose-head",
+      }));
+    }
+
+    const hands = new Set(clip.hands || []);
+    pts.forEach((p, i) => {
+      nodes.push(svgElement("circle", {
+        cx: p.sx.toFixed(1), cy: p.sy.toFixed(1), r: hands.has(i) ? 5 : 3.5,
+        class: hands.has(i) ? "pose-hand" : "pose-joint",
+      }));
+    });
+    return nodes;
   }
 
   // 세부 모양은 각 기물의 실측 경계 안에서 정규화해 만든다.

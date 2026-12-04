@@ -201,9 +201,8 @@
     play.type = "button";
     play.setAttribute("aria-label", "재생");
     head.append(play);
-    const stage = element("div", "stage pose-stage");
-    const viewer = RaFi.room3d.create(stage);
-    node.append(head, stage);
+    const cols = poseColumns();
+    node.append(head, cols.node);
     // 어떤 자세인지 밝힌다: 시연 녹화, 또는 레이더 추정(한계 포함). 뒤쪽을 아직 모으는 중이면 그것도 알린다
     const notes = [];
     if (options.demo) notes.push("시연용 녹화입니다. 실제 경보의 자세가 아닙니다.");
@@ -257,7 +256,7 @@
           ? [...current[2]].map((v, j) => v === "1" && next[2][j] === "1" ? "1" : "0").join("") : current[2];
         frame = [t, current[1].map((v, j) => v + (next[1][j] - v) * alpha), confidence];
       }
-      viewer.setPose(clip, frame);
+      cols.setPose(clip, frame);
       describe();
     }
     function describe() {
@@ -272,8 +271,7 @@
       const base = clip.start ? new Date(clip.start).getTime() : start - clip.event_offset_ms;
       const first = !event;
       event = { base, start: start - base };
-      viewer.setScene({ room, grades: new Map(roi ? [[roi, grade]] : []), selected: null,
-        layers: { fixtures: true, zones: false, sensor: true } });
+      cols.setRoom(room, roi, grade);
       show(first ? frameAt(event.start) : index, first ? undefined : clipTime);
     }
     return {
@@ -287,6 +285,34 @@
       stop: () => setPlaying(false),
     };
   }
+  // ---------- 칸 보기 · 자세 보기 ----------
+  // 한 그림에 겹쳐 그리면 사람이 경보 구역을 가린다. 왼쪽은 칸과 경보 구역만, 오른쪽은 사람만 그린다
+  function poseColumns() {
+    const node = element("div", "pose-cols");
+    const column = (title, note) => {
+      const col = element("div", "pose-col");
+      const stage = element("div", "stage pose-stage");
+      const viewer = RaFi.room3d.create(stage);
+      col.append(element("h3", "pose-col-title", title), stage, element("p", "muted small pose-col-note", note));
+      node.append(col);
+      return viewer;
+    };
+    const roomView = column("칸 보기", "경보가 난 구역을 표시합니다. 사람 자세는 오른쪽에 있습니다.");
+    const bodyView = column("자세 보기", "관절 위치만 그립니다. 칸 안의 실제 위치는 아닙니다.");
+    return {
+      node,
+      setPose: (clip, frame) => bodyView.setPose(clip, frame),
+      setRoom(room, roi, grade) {
+        if (!room) return;
+        roomView.setScene({ room, grades: new Map(roi ? [[roi, grade]] : []), selected: null,
+          layers: { fixtures: true, zones: false, sensor: true } });
+        // 오른쪽은 칸 공간을 빼고 관절·뼈만 그린다 (몸통 면 그리기는 room3d.js에 그대로 두고 쓰지 않는다)
+        bodyView.setScene({ room, grades: new Map(), poseStyle: "joints", selected: null,
+          layers: { room: false, fixtures: false, zones: false, sensor: false } });
+      },
+    };
+  }
+
   // ---------- 실시간 자세 ----------
   // 서버가 초당 최대 10번 보내는 pose.frame을 그린다 (store.subscribePose). 칸 안의 실제 위치는 없어서
   // 클립 재생과 같은 참조 위치에 둔다. 프레임이 2초 넘게 안 오면 몸을 지우고 "신호 없음"을 보인다.
@@ -305,9 +331,8 @@
     const head = element("div", "panel-head");
     const chip = element("span", "chip bad");
     head.append(element("h2", "", title), chip);
-    const stage = element("div", "stage pose-stage");
-    const viewer = RaFi.room3d.create(stage);
-    node.append(head, stage, element("p", "muted small pose-note",
+    const cols = poseColumns();
+    node.append(head, cols.node, element("p", "muted small pose-note",
       "레이더로 추정한 실시간 자세입니다. 팔 위치는 오차가 크고(손목 약 21cm), 칸 안의 실제 위치는 아닙니다. 경보 판단은 이 자세와 별개로 규칙이 합니다."));
     if (extraNote) node.append(element("p", "muted small pose-note", extraNote));
     let lastAt = 0, cleared = true, label = "";
@@ -324,7 +349,7 @@
       if (!joints && cleared) {
         // 이미 지워져 있으면 다시 그리지 않는다
       } else {
-        viewer.setPose(LIVE_CLIP, [0, joints || null, joints ? frame.valid : null]);
+        cols.setPose(LIVE_CLIP, [0, joints || null, joints ? frame.valid : null]);
         cleared = !joints;
       }
       setChip(true, joints ? "자세 수신 중" : LIVE_STATE[frame.state] || "자세 없음");
@@ -332,7 +357,7 @@
     function check() {
       if (!node.isConnected || Date.now() - lastAt <= LIVE_STALE_MS) return;
       if (!cleared) {
-        viewer.setPose(LIVE_CLIP, [0, null, null]);
+        cols.setPose(LIVE_CLIP, [0, null, null]);
         cleared = true;
       }
       setChip(false, lastAt ? "신호 없음" : "신호 기다리는 중");
@@ -348,9 +373,7 @@
     return {
       node,
       setRoom(room, roi, grade) {
-        if (!room) return;
-        viewer.setScene({ room, grades: new Map(roi ? [[roi, grade]] : []), selected: null,
-          layers: { fixtures: true, zones: false, sensor: true } });
+        cols.setRoom(room, roi, grade);
       },
       stop() {
         unsubscribe();
