@@ -1,0 +1,39 @@
+diff --git a/radar-studio/src/my_app.cpp b/radar-studio/src/my_app.cpp
+index 928cb0a..c1fd9c0 100644
+--- a/radar-studio/src/my_app.cpp
++++ b/radar-studio/src/my_app.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "my_app.h"
+ 
++#include <cstdlib>
++
+ #include "device/retina.h"
+ #include "ui/implot3d_custom.h"
+ #include "ui/window/analysis_window.h"
+@@ -134,11 +136,22 @@ void MyApp::connect(const std::string& host)
+ 
+ 	cancelOrDisconnect();
+ 
+-	if (!host.empty())
++	// SG_STUDIO_HOST (e.g. 127.0.0.1): Auto Connect goes straight to that address instead of
++	// scanning the subnet. Used when a relay on this PC feeds both Studio and another client,
++	// so Studio does not grab the real sensor first (the sensor accepts only one connection).
++	std::string target = host;
++	if (target.empty())
++	{
++		if (const char* env = std::getenv("SG_STUDIO_HOST"))
++			target = env;
++	}
++
++	if (!target.empty())
+ 	{
+-		m_ioThread = std::thread([this, host]()
++		log() << "[info] connecting directly to " << target << " (SG_STUDIO_HOST)\n";
++		m_ioThread = std::thread([this, target]()
+ 			{
+-				connectToDeviceAsync(host);
++				connectToDeviceAsync(target);
+ 			});
+ 		return;
+ 	}

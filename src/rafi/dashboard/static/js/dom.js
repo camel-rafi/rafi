@@ -119,6 +119,9 @@
   // ---------- 경보 ----------
 
   function where(alert, room) {
+    // 화면이 그리는 칸(첫 칸)과 경보의 칸이 다르면 경보의 칸 이름을 쓴다 (RF가 칸 2로 정한 경보)
+    const own = RaFi.store && RaFi.store.state.rooms[alert.room];
+    if (own) room = own;
     if (!alert.roi) return `${room ? room.name : alert.room} · 위치 미상`;
     const zone = room && room.zones[alert.roi];
     return zone ? zone.name : alert.roi;

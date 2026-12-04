@@ -125,6 +125,10 @@
           for (const corners of boxFaces(zone)) faces.push(face(project, corners, className));
         }
       }
+      // 바닥 줄눈도 공간 좌표로 투영한다.
+      const seam = (corners) => Object.assign(face(project, corners, "tile-seam"), { depth: FLOOR_DEPTH - 1 });
+      for (let x = 25; x < size.x; x += 25) faces.push(seam([[x, 0, 0.1], [x + 0.3, 0, 0.1], [x + 0.3, size.y, 0.1], [x, size.y, 0.1]]));
+      for (let y = 25; y < size.y; y += 25) faces.push(seam([[0, y, 0.1], [size.x, y, 0.1], [size.x, y + 0.3, 0.1], [0, y + 0.3, 0.1]]));
 
       // 자세 그리기: 기본은 몸통 면(bodyMesh), scene.poseStyle이 "joints"면 관절·뼈 선만 그린다
       const jointStyle = scene.poseStyle === "joints";
