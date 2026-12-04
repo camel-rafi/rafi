@@ -115,3 +115,20 @@ def test_diagnostics_record_window_states_and_counters(tmp_path):
         states = [r["state"] for r in csv.DictReader(f) if r["device"] == "W3"]
     assert states[0] == "창 준비 중" and "이벤트 없음" in states and states[-1] == "후보"
     assert (tmp_path / "diag" / "sensors.csv").exists()
+
+
+def test_hop_restart_resets_lag_after_esp_reboot():
+    """11/29 S1에서 RST한 두 보드의 진단 '지연'이 재부팅 전 가동 시간(636초)으로 남았다."""
+    cfg = config(sensors={"s1": {"port": "/dev/null", "role": "scan", "channels": [6]}},
+                 plan={"dwell_sec": 2, "follow": {"enabled": False}})
+    collector = make(cfg)
+    esp = Esp()
+    collector.handle_line("s1", "# CH 6", 0.0)
+    for i in range(20):  # 재부팅 전: ESP 시각 = Pi 시각 + 600초 (오래 켜져 있던 보드)
+        collector.handle_line("s1", esp.beacon(600 + i * 0.1), i * 0.1)
+    s = collector.sensors["s1"]
+    assert collector.sensor_lag(s) is not None and abs(collector.sensor_lag(s)) < 0.5
+    collector.handle_line("s1", "# RAFI_RF_SENSOR v3", 3.0)  # RST: ESP 시각이 0부터
+    for i in range(20):
+        collector.handle_line("s1", esp.beacon(1 + i * 0.1), 4 + i * 0.1)
+    assert abs(collector.sensor_lag(s)) < 0.5  # 예전에는 약 600초

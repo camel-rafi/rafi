@@ -34,6 +34,7 @@
     loaded: false, // 처음 읽기를 마쳤는지. 그 전에는 "경보 없음" 대신 "-"를 보인다
     roomId: null,
     room: null,
+    rooms: {}, // 칸 id → 칸. 화면은 첫 칸만 그리지만, 경보 제목은 경보의 칸 이름을 쓴다 (RF 5+1에서 칸 2 경보)
     devices: new Map(),
     // room → { occupied: true | false | null }. null은 레이더 재실 정보가 끊긴 것 (표시하지 않음)
     occupancy: new Map(),
@@ -78,6 +79,7 @@
   function setSnapshot(rooms, devices, alerts, occupancy = [], demo = null) {
     // M2는 칸 하나만 표시한다
     [state.roomId, state.room] = Object.entries(rooms)[0] || [null, null];
+    state.rooms = rooms || {};
     state.devices = new Map(devices.map((d) => [d.device_id, d]));
     state.occupancy = new Map(occupancy.map((o) => [o.room, o]));
     if (demo) state.demo = demo;

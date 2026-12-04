@@ -28,44 +28,52 @@ registered:
   mac: 02:00:00:01:00:02
 save_jsonl: null
 sensors:
-  rssi-1:
+  # 최종 5+1 배치. 칸 1(Pi 칸)에 scan 5대가 1~13을 나눠 돈다 (13 = 3+3+3+2+2, 겹치는 채널 없음).
+  # 칸 2에는 rssi 1대가 평소 건물 공유기 채널에 머물다가, scan이 카메라 후보(3점 이상)를 찾으면 그 채널로 옮겨
+  # 두 칸의 RSSI를 비교하게 한다. 이름은 서버 config/demo/server_2stalls.yaml의 rf_sensors.pi-1 키와 같아야 한다
+  scan-1:
     channels:
     - 1
     - 2
     - 3
-    mac: 02:00:00:00:00:02
-    port: /dev/serial/by-id/REPLACE_WITH_E2
-    role: rssi
-  rssi-2:
-    channels:
-    - 4
-    - 6
-    - 7
-    mac: 02:00:00:00:00:05
-    port: /dev/serial/by-id/REPLACE_WITH_E5
-    role: rssi
-  rssi-3:
-    channels:
-    - 8
-    - 9
-    - 10
-    mac: 02:00:00:00:00:03
-    port: /dev/serial/by-id/REPLACE_WITH_E3
-    role: rssi
-  rssi-4:
-    channels:
-    - 11
-    - 12
-    - 13
-    mac: 02:00:00:00:00:04
-    port: /dev/serial/by-id/REPLACE_WITH_E4
-    role: rssi
-  scan-ap:
-    channels:
-    - 5
     mac: 02:00:00:00:00:01
     port: /dev/serial/by-id/REPLACE_WITH_E1
     role: scan
+  scan-2:
+    channels:
+    - 4
+    - 5
+    - 6
+    mac: 02:00:00:00:00:02
+    port: /dev/serial/by-id/REPLACE_WITH_E2
+    role: scan
+  scan-3:
+    channels:
+    - 7
+    - 8
+    - 9
+    mac: 02:00:00:00:00:03
+    port: /dev/serial/by-id/REPLACE_WITH_E3
+    role: scan
+  scan-4:
+    channels:
+    - 10
+    - 11
+    mac: 02:00:00:00:00:04
+    port: /dev/serial/by-id/REPLACE_WITH_E4
+    role: scan
+  scan-5:
+    channels:
+    - 12
+    - 13
+    mac: 02:00:00:00:00:06
+    port: /dev/serial/by-id/REPLACE_WITH_E6
+    role: scan
+  rssi-1:
+    channel: 5  # 칸 2. 현장 건물 공유기 채널로 바꾼다
+    mac: 02:00:00:00:00:05
+    port: /dev/serial/by-id/REPLACE_WITH_E5
+    role: rssi
 serial_read: bulk
 server: http://127.0.0.1:18765
 status_sec: 10
