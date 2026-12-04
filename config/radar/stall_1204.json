@@ -364,6 +364,8 @@
     "shelf_min_height": 1.25,
     "shelf_max_y": 0.6,
     "shelf_alarm_s": 3.0,
+    "shelf_enabled": false,
+    "_shelf_enabled_memo": "12-04: 선반 아래 선 머리 경보를 일단 끔(시험으로 다른 규칙만 확인). 다시 켜려면 false를 true로 바꾸거나 이 두 줄을 지운다. 레이더 근거리 고정 반사가 이 규칙에 걸려 오탐이 남",
     "shelf_max_rise": 0.1,
     "skip_seated": true,
     "stand_back": 0.15,
