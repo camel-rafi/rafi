@@ -103,6 +103,7 @@ class Detector:
         self.door_box = (cfg.get("door_plane") or cfg.get("door_swing", {})).get("box")  # 문짝 앞뒤 띠
         self.climb = {"rise": 0.2, "alarm_s": 3.0, **cfg.get("climb", {})}
         self.cfg = cfg
+        self.ignored_pts = 0  # ignore_boxes로 버린 점 수 (확인용)
         # 화장실 종류(여자/남자)에 따른 앉은 머리 꼭대기 예상 높이 = 변기 높이 + 한국인 평균 앉은키 (2026-11-10)
         self.restroom = cfg.get("restroom", "female")
         body = cfg.get("body", {})
@@ -206,12 +207,29 @@ class Detector:
         v = [x for _, x in q if np.isfinite(x)]
         return float(np.median(v)) if v else float("nan")
 
+    def _drop_ignored(self, pts):
+        """칸 설정 ignore_boxes(칸 좌표 [X0, X1, Y0, Y1, Z0, Z1], m) 안의 점을 버린다.
+        (2026-12-04) 레이더를 뒷벽 8 cm에 달았을 때 레이더 바로 앞에 배경으로 안 지워지는 점이 남아
+        '머리'로 잡히고 빈 칸에서 선반 아래 경보가 울림 → 그 자리를 판단에서 뺀다. 설정이 없으면 그대로."""
+        boxes = self.cfg.get("ignore_boxes") or []
+        if not boxes or pts is None or not len(pts):
+            return pts
+        S = to_stall(np.asarray(pts, dtype=float)[:, :3], self.cfg)
+        drop = np.zeros(len(S), dtype=bool)
+        for x0, x1, y0, y1, z0, z1 in boxes:
+            drop |= ((S[:, 0] >= x0) & (S[:, 0] <= x1) & (S[:, 1] >= y0) & (S[:, 1] <= y1)
+                     & (S[:, 2] >= z0) & (S[:, 2] <= z1))
+        if drop.any():
+            self.ignored_pts += int(drop.sum())
+        return pts[~drop]
+
     # ------------------------------------------------------------ 프레임 하나
     def step(self, t: float, pts: np.ndarray) -> list[dict]:
         """프레임 하나를 넣으면 보낼 radar.detection 메시지 목록을 돌려준다."""
         self.frames += 1
         dt = 0.0 if self.t_last is None else min(max(t - self.t_last, 0.0), 0.5)  # 프레임 간격 (끊김은 0.5초까지만)
         self.t_last = t
+        pts = self._drop_ignored(pts)
         row = frame_features(self.st, pts, self.p["moving"], self.p["slow"], self.bg, self.door_box)
         n_in, top, door, body_y = row[1], row[3] / 1000 if row[3] >= 0 else np.nan, row[4], row[5] / 1000 if row[5] >= 0 else np.nan
         out = []
@@ -414,7 +432,7 @@ class Detector:
             now = a[a[:, 0] >= t - 0.5]
             hi = a[(a[:, 0] >= t - hold - 1.5) & (a[:, 0] <= t - 1.5)]
             nf, hf = now[np.isfinite(now[:, 1])], hi[np.isfinite(hi[:, 1])]
-            if len(nf) and len(hf) >= 0.6 * len(hi):
+            if len(nf) and len(hf) and len(hf) >= 0.6 * len(hi):
                 zn, zh = float(np.median(nf[:, 1])), float(np.median(hf[:, 1]))
                 spread = float(np.percentile(hf[:, 1], 90) - np.percentile(hf[:, 1], 10))
                 ok = (zh - zn >= c.get("drop", 0.25) and zn >= c.get("end_min", 1.30) and zh >= c.get("hi_min", 1.65)
