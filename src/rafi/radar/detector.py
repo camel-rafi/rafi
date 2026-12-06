@@ -158,6 +158,10 @@ class Detector:
         r = self.reapp
         if r is None:
             return None
+        if self.last_door_t >= r["t0"] - self.climb.get("reappear_door_s", 2.0):
+            # (2026-12-05) 다시 나타난 직후 문이 움직임 = 드나듦. 올라섬 판단 취소
+            self.reapp = None
+            return None
         if t - r["t0"] > self.climb.get("reappear_win_s", 3.0):
             self.reapp = None
             return None
@@ -223,12 +227,32 @@ class Detector:
             self.ignored_pts += int(drop.sum())
         return pts[~drop]
 
+    def _door_top_moving(self, pts) -> bool:
+        """칸 설정 door_top {"box": 칸 좌표 상자, "min_pts": N}: 상자 안 움직이는 점(|doppler| > 0.1 m/s)이 N개 이상이면 문 움직임.
+        (2026-12-05) 안쪽으로 열리는 문은 열리자마자 문짝 띠(door_plane, 닫힌 자리 앞뒤 12 cm)를 벗어나서
+        문 움직임이 안 잡힘 → '문이 안 열린 채 다시 나타남'(올라섬) 오탐. 움직이는 문 윗부분(1.85 m 위)은
+        서 있는 머리(1.72 m)보다 높아서 사람과 섞이지 않음. 12-05 녹화: 문 열고 닫을 때 프레임당 70~195점, 그 밖 31점 이하."""
+        c = self.cfg.get("door_top")
+        if not c or pts is None or not len(pts):
+            return False
+        P = np.asarray(pts, dtype=float)
+        if len(self.bg):
+            P = P[~np.isin(voxel_codes(P[:, :3], 0.10), self.bg)]
+        if not len(P):
+            return False
+        S = to_stall(P[:, :3], self.cfg)
+        x0, x1, y0, y1, z0, z1 = c["box"]
+        m = ((np.abs(P[:, 3]) > float(c.get("min_speed", 0.1))) & (S[:, 0] >= x0) & (S[:, 0] <= x1)
+             & (S[:, 1] >= y0) & (S[:, 1] <= y1) & (S[:, 2] >= z0) & (S[:, 2] <= z1))
+        return int(m.sum()) >= int(c.get("min_pts", 40))
+
     # ------------------------------------------------------------ 프레임 하나
     def step(self, t: float, pts: np.ndarray) -> list[dict]:
         """프레임 하나를 넣으면 보낼 radar.detection 메시지 목록을 돌려준다."""
         self.frames += 1
         dt = 0.0 if self.t_last is None else min(max(t - self.t_last, 0.0), 0.5)  # 프레임 간격 (끊김은 0.5초까지만)
         self.t_last = t
+        door_top = self._door_top_moving(pts)
         pts = self._drop_ignored(pts)
         row = frame_features(self.st, pts, self.p["moving"], self.p["slow"], self.bg, self.door_box)
         n_in, top, door, body_y = row[1], row[3] / 1000 if row[3] >= 0 else np.nan, row[4], row[5] / 1000 if row[5] >= 0 else np.nan
@@ -240,6 +264,8 @@ class Detector:
         self.by_q.append((t, body_y))
         sn, sd = self.w1.sum / max(self.w1.n, 1)
         sh, sy = self._median(self.top_q, t), self._median(self.by_q, t)
+        if door_top:
+            sd = max(sd, 3.0)  # (2026-12-05) 안쪽으로 열리는 문: 문짝 띠를 금방 벗어나서 윗부분 움직임으로 본다
         if sd >= 3:
             self.last_door_t = t
 
@@ -308,7 +334,10 @@ class Detector:
             if t - self.base_t0 >= 4.0 and len(self.base_vals) >= 20:
                 self.base = float(np.median(self.base_vals))
         calm = sd < 3 and not (np.isfinite(sy) and sy > 0.9)
-        rise_ok = (self.base is not None and calm and np.isfinite(sh) and sh >= self.base + self.climb["rise"]
+        # (2026-12-05) 상승 기준은 머리 규칙이 잰 서 있던 높이를 먼저 쓴다. 예전 기준(self.base, 뒷벽 쪽 점만 봄)은
+        #   43.85°에서 문 쪽에 선 사람의 어깨를 머리로 잡아 1.43 m로 낮게 잡힘(kb 실제 1.72 m) → 나갈 때 일어선 머리가 '올라섬' 오탐
+        rise_base = self.head.cur_base if self.head.cur_base is not None else self.base
+        rise_ok = (rise_base is not None and calm and np.isfinite(sh) and sh >= rise_base + self.climb["rise"]
                    and sh >= self.climb.get("min_height", 0.0))
 
         # 올라섬 ② 사라짐: 사람이 있었고, 점이 거의 없고, 사라지기 2초 전부터 문이 안 움직임
@@ -338,7 +367,12 @@ class Detector:
                 vanish_ok = self.vanish_kind != "sit"
         elif sn >= 60:
             if wait_mode and self.low_start is not None and t - self.low_start >= self.climb.get("reappear_min_vanish_s", 1.0):
-                self.reapp = {"t0": t, "vanish_s": t - self.low_start, "zs": []}
+                if self.last_door_t >= t - self.climb.get("reappear_door_s", 2.0):
+                    # (2026-12-05) 문이 움직이며 다시 나타남 = 앞사람은 나갔고 새 사람이 들어옴. 올라섬으로 보지 않고 기준을 새로 잰다
+                    # (12-05: 안쪽으로 열리는 문 윗부분이 2.1 m '머리'로 잡혀 '변기에서 내려옴' 오탐)
+                    self.reset_person()
+                else:
+                    self.reapp = {"t0": t, "vanish_s": t - self.low_start, "zs": []}
             self.low_start = None
             self.vanish_kind = None
 
@@ -374,7 +408,7 @@ class Detector:
                            key="under_shelf#head", kind="머리")
 
         climb_ok = rise_ok or vanish_ok
-        base = self.base
+        base = rise_base
 
         def climb_reason(d, rise_ok=rise_ok, sh=sh, base=base, kind=self.vanish_kind):
             if rise_ok:
