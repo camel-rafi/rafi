@@ -7,15 +7,15 @@ chcp 65001 >nul
 cd /d "%~dp0.."
 
 rem ===== 환경에 맞게 바꾸는 값 =====
-set "POSE_DIR=C:\Users\lissa\Desktop\4-1\캡디1\Radar_dashboard\RadarStudio_dashboard_ready_20261129"
+set "POSE_DIR=C:\Users\lissa\Desktop\4-1\캡디1\RadarStudio_Mapper_20261205\RadarStudio_Mapper_20261205"
 rem 레이더가 아니라 중계기(radar_switch.py)에 붙는다. 이 PC의 중계기면 127.0.0.1, kb PC의 중계기면 192.168.30.11
 set "RADAR_HOST=127.0.0.1"
 set "SG_RADAR_TOOLS=C:\Users\lissa\Desktop\4-1\캡디1\tool\sg-radar-tools"
-set "STALL=config/radar/stall_1204.json"
+set "STALL=config/radar/stall_1205.json"
 rem 배경으로 칠 기준: 빈 칸 녹화 프레임의 이 비율 이상 찍힌 칸 (기본 0.10). 빈 칸에서 위치가 흔들리는 고정 반사가 오탐을 내서 0.02로 낮춤
 set "BG_MIN_RATE=0.02"
 rem 빈 칸 녹화 폴더 (stall json의 empty_files 이름의 .pcr가 있어야 함)
-set "BG_FOLDER=C:\Users\lissa\Desktop\4-1\캡디1\tool\sg-radar-tools\recordings\record_1204"
+set "BG_FOLDER=C:\Users\lissa\Desktop\4-1\캡디1\tool\sg-radar-tools\recordings\record_1205"
 rem RaFi-Demo가 기본으로 띄우는 포트. RaFi-Demo를 먼저 켜 두면 보통 이 포트를 그대로 씀
 set "SERVER=http://127.0.0.1:18765"
 rem =================================
