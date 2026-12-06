@@ -44,6 +44,10 @@
       store.putCleaning(message.payload);
     } else if (message.type === "demo.updated") {
       store.setDemo(message.payload);
+    } else if (message.type === "experiment.updated") {
+      store.setExperiment(message.payload);
+    } else if (message.type === "replay.updated") {
+      store.setReplay(message.payload);
     } else if (message.type === "pose.frame") {
       store.putPose(message.payload);
     }
@@ -176,10 +180,16 @@
     setActiveNav,
   );
 
+  const experimentBar = views.experiment.mountBar(document.getElementById("experiment-bar"));
+  const replayBar = views.experiment.mountReplayBar(document.getElementById("replay-bar"));
+
   store.subscribe((change) => {
     renderHeader(change);
+    if (["all", "experiment", "connection"].includes(change.kind)) experimentBar.draw();
+    if (["all", "replay"].includes(change.kind)) replayBar.draw();
     if (change.kind === "occupancy") return; // 사용 여부는 머리글만 쓴다. 화면을 다시 그리지 않는다
-    if ((change.kind === "demo" || change.kind === "prefs") && currentRoute !== "settings") return; // 시연 모드·화면 설정은 머리글과 설정 화면만 쓴다
+    // 시연 모드·화면 설정·실험 기록·재생 상태는 머리글과 설정 화면만 쓴다
+    if (["demo", "prefs", "experiment", "replay"].includes(change.kind) && currentRoute !== "settings") return;
     screen.update(change);
   });
 
@@ -189,6 +199,8 @@
         const { rooms, devices, alerts, occupancy, demo } = await api.loadSnapshot();
         store.setSnapshot(rooms, devices, alerts, occupancy, demo);
         store.setConnected(true);
+        store.setExperiment(await api.getExperiment()); // 끊긴 동안 시작하거나 끝냈을 수 있다
+        store.setReplay(await api.getReplay()); // 재생 서버일 때만 값이 있다
       } catch (error) {
         console.error(error);
         ws.close();

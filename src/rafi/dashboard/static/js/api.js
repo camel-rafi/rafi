@@ -102,6 +102,40 @@
     return response.json();
   }
 
+  // ---------- 실험 기록 ----------
+  async function sendJson(method, path, body, what) {
+    const response = await fetch(`${API}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    });
+    if (!response.ok) throw await failure(response, what);
+    return response.json();
+  }
+
+  // { recording, session }. 기록 기능이 없는 오래된 서버(404)는 꺼진 것으로 본다
+  async function getExperiment() {
+    const response = await fetch(`${API}/experiment`);
+    if (response.status === 404) return { recording: false, session: null };
+    if (!response.ok) throw new Error(`/experiment: ${response.status}`);
+    return response.json();
+  }
+
+  // 재생 서버(python -m rafi.replay)일 때만 있다. 실제 서버(404)면 null
+  async function getReplay() {
+    const response = await fetch(`${API}/replay`);
+    if (response.status === 404 || response.status === 405) return null;
+    if (!response.ok) throw new Error(`/replay: ${response.status}`);
+    return response.json();
+  }
+
+  const startExperiment = (memo) => sendJson("POST", "/experiment/start", { memo }, "기록 시작");
+  const stopExperiment = () => sendJson("POST", "/experiment/stop", {}, "기록 종료");
+  const addExperimentNote = (text) => sendJson("POST", "/experiment/notes", { text }, "메모 남기기");
+  const listExperiments = () => getJson("/experiments");
+  const putExperimentMemo = (id, memo) =>
+    sendJson("PUT", `/experiments/${encodeURIComponent(id)}/memo`, { memo }, "메모 저장");
+
   async function postAck(alertId) {
     const response = await fetch(`${API}/alerts/${alertId}/ack`, { method: "POST" });
     if (!response.ok) throw new Error(`ack ${alertId}: ${response.status}`);
@@ -120,5 +154,5 @@
     };
   }
 
-  RaFi.api = { getJson, loadSnapshot, getDevices, getMessages, postAck, getCleaning, putCleaning, resetCleaning, getDemo, putDemo, runDemo, getPoseStatus, connectLive };
+  RaFi.api = { getJson, loadSnapshot, getDevices, getMessages, postAck, getCleaning, putCleaning, resetCleaning, getDemo, putDemo, runDemo, getPoseStatus, getExperiment, getReplay, startExperiment, stopExperiment, addExperimentNote, listExperiments, putExperimentMemo, connectLive };
 })((window.RaFi = window.RaFi || {}));

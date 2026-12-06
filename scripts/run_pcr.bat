@@ -5,7 +5,7 @@ chcp 65001 >nul
 cd /d "%~dp0.."
 
 rem ===== 환경에 맞게 바꾸는 값 =====
-set "POSE_DIR=C:\Users\lissa\Desktop\4-1\캡디1\Radar_dashboard\RadarStudio_dashboard_ready_20261129"
+set "POSE_DIR=C:\Users\lissa\Desktop\4-1\캡디1\RadarStudio_Mapper_20261205\RadarStudio_Mapper_20261205"
 set "SG_RADAR_TOOLS=C:\Users\lissa\Desktop\4-1\캡디1\tool\sg-radar-tools"
 set "REC_DIR=%SG_RADAR_TOOLS%\recordings\record_1111"
 set "CLIP=danger_sandbox_low_stand_hs_1.pcr"
