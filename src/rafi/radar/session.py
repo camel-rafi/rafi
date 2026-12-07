@@ -129,7 +129,9 @@ def run_session(s: Settings, stop: threading.Event, emit: Callable[[str, object]
         pose = None
         if s.pose_url:  # 같은 점군을 자세 프로그램에도 넘김 (레이더에는 여기만 연결)
             from .pose_forward import PoseForwarder
-            pose = PoseForwarder(s.pose_url)
+            # 실시간에서는 지연된 점군이 누적되지 않도록 약 두 주기만 대기한다.
+            pose = (PoseForwarder(s.pose_url) if s.source == "replay"
+                    else PoseForwarder(s.pose_url, max_queue=2, max_age_s=0.12))
             emit("log", f"점군을 자세 프로그램에도 보냄: {s.pose_url}")
         det = Detector(stall_path, bg_codes, room=s.room, device_id=s.device_id, clock=clock)
         emit("log", "탐지 시작")
@@ -162,7 +164,7 @@ def run_session(s: Settings, stop: threading.Event, emit: Callable[[str, object]
                 emit("log", "레이더 다시 연결됨")
                 was_connected = True
             if pose:
-                pose.send(t, pts)
+                pose.send(t, pts, getattr(source, "frame_id", None))
             for m in det.step(t, pts):
                 send(m)
             n_rate += 1

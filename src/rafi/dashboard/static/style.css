@@ -777,6 +777,9 @@ button:disabled { cursor: default; opacity: 0.6; }
 .pose-col-note { margin: 6px 0 0; }
 .pose-cols .pose-stage .room3d { height: clamp(240px, 38vh, 420px); }
 @media (max-width: 900px) { .pose-cols { grid-template-columns: 1fr; } }
+/* 장비 화면의 실시간 자세: 칸과 사람을 한 화면에 크게 */
+.pose-cols.single { grid-template-columns: 1fr; }
+.pose-cols.single .pose-stage .room3d { height: clamp(320px, 55vh, 560px); }
 .room3d .pose-bone { stroke: var(--stage-device); stroke-width: 3; stroke-linecap: round; }
 .room3d .pose-bone.weak { stroke-opacity: 0.5; }
 .room3d .pose-torso { fill: var(--stage-device); fill-opacity: 0.65; stroke: var(--stage-device); stroke-width: 3; stroke-linejoin: round; }

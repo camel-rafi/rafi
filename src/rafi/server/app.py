@@ -156,7 +156,9 @@ def create_app(
         )
         message = PoseFrameMessage(type="pose.frame", payload=payload, **server_envelope(frame.at))
         recorder.record_pose(frame.at, payload.model_dump(mode="json"))
-        loop.call_soon_threadsafe(hub.broadcast, message)
+        # 클립은 모든 관측을 보관한다. 실시간 화면으로 밀린 자세를 뒤늦게 재생하지 않는다.
+        if (datetime.now().astimezone() - frame.at).total_seconds() <= 0.3:
+            loop.call_soon_threadsafe(hub.broadcast, message)
 
     if pose is None and replay:
         pose = PoseService(PoseBuffer(), Path(db_path).parent / "pose", feed=None)

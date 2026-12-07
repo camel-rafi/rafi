@@ -3,6 +3,7 @@ import email.message
 import io
 import json
 import threading
+import time
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -89,3 +90,20 @@ def test_counts_every_frame_when_server_accepts():
 def test_keeps_going_when_nothing_is_listening():
     forwarder = send_some("http://127.0.0.1:1/ingest", count=3)
     assert (forwarder.ok, forwarder.errors) == (0, 3)
+
+
+def test_live_forwarding_keeps_device_counter_and_expires_old_frames(monkeypatch):
+    posted = []
+    monkeypatch.setattr(PoseForwarder, "_post", lambda self, frame: posted.append(frame))
+    forwarder = PoseForwarder("http://localhost", max_age_s=1.0)
+    pts = [[1.0, 2.0, 3.0, 4.0, 5.0, -1]]
+    now = time.monotonic()
+    forwarder.send(now - 2, pts, 99)
+    forwarder.send(now, pts, 104)
+    forwarder.flush()
+    assert forwarder.dropped == 1
+    assert len(posted) == 1
+    assert posted[0]["frame_id"] == 104
+    assert posted[0]["t_ns"] == int(now * 1e9)
+    assert posted[0]["points"] == [pts[0][:5]]
+    assert "observed_at" in posted[0]

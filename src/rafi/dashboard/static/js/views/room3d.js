@@ -41,6 +41,13 @@
     let scene = null; // { room, grades: Map(roi → 등급), selected: roi | null, layers: { fixtures, zones } }
     let drag = null;
     let pose = null;
+    const jointsLayer = svgElement("g");
+    let projectJoints = null;
+
+    function drawJoints() {
+      const nodes = pose?.frame[1] ? bodyLines(pose.clip, pose.frame, scene.room, projectJoints) : [];
+      jointsLayer.replaceChildren(...nodes);
+    }
 
     svg.addEventListener("pointerdown", (event) => {
       drag = { x: event.clientX, y: event.clientY, yaw: view.yaw, pitch: view.pitch };
@@ -125,11 +132,6 @@
           for (const corners of boxFaces(zone)) faces.push(face(project, corners, className));
         }
       }
-      // 바닥 줄눈도 공간 좌표로 투영한다.
-      const seam = (corners) => Object.assign(face(project, corners, "tile-seam"), { depth: FLOOR_DEPTH - 1 });
-      for (let x = 25; x < size.x; x += 25) faces.push(seam([[x, 0, 0.1], [x + 0.3, 0, 0.1], [x + 0.3, size.y, 0.1], [x, size.y, 0.1]]));
-      for (let y = 25; y < size.y; y += 25) faces.push(seam([[0, y, 0.1], [size.x, y, 0.1], [size.x, y + 0.3, 0.1], [0, y + 0.3, 0.1]]));
-
       // 자세 그리기: 기본은 몸통 면(bodyMesh), scene.poseStyle이 "joints"면 관절·뼈 선만 그린다
       const jointStyle = scene.poseStyle === "joints";
       if (pose && pose.frame[1] && !jointStyle) {
@@ -150,7 +152,11 @@
         return node;
       });
 
-      if (pose && pose.frame[1] && jointStyle) nodes.push(...bodyLines(pose.clip, pose.frame, room, project));
+      projectJoints = jointStyle ? project : null;
+      if (jointStyle) {
+        drawJoints();
+        nodes.push(jointsLayer);
+      }
       if (showRoom && layers.sensor) nodes.push(...sensorLight(room, size, project)); // 감지 범위는 빛처럼 면 위에 겹쳐 그린다
 
       // 장비와 이름표는 면 위에 그린다
@@ -186,7 +192,8 @@
     return {
       setPose(clip, frame) {
         pose = { clip, frame };
-        draw();
+        if (projectJoints) drawJoints();
+        else draw();
       },
       setScene(next) {
         scene = next;

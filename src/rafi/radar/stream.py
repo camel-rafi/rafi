@@ -50,6 +50,7 @@ class TcpSource:
         self.host, self.port, self.retry_s, self.timeout_s = host, port, retry_s, timeout_s
         self.connected = False
         self.frames = 0
+        self.frame_id: int | None = None
         self.last_error = ""
 
     def __iter__(self) -> Iterator[tuple[float, np.ndarray]]:
@@ -67,7 +68,7 @@ class TcpSource:
                         while True:
                             i = buf.find(PACKET_MAGIC)
                             if i < 0:
-                                del buf[:-3]
+                                del buf[:-7]  # 예약 4바이트와 나뉜 매직 최대 3바이트
                                 break
                             if i < 4:  # 머리 첫 4바이트(예약)가 아직 없음
                                 del buf[:i + 1]
@@ -83,7 +84,7 @@ class TcpSource:
                             pkt = bytes(buf[start:start + HEADER + size])
                             del buf[:start + HEADER + size]
                             try:
-                                _, pts = parse_packet(pkt)
+                                self.frame_id, pts = parse_packet(pkt)
                             except (ValueError, struct.error) as e:
                                 self.last_error = str(e)
                                 continue
@@ -103,6 +104,7 @@ class ReplaySource:
     def __init__(self, pcr: str | Path, speed: float = 1.0, skip_frames: int = 0):
         self.pcr, self.speed, self.skip = Path(pcr), speed, skip_frames
         self.connected = True
+        self.frame_id: int | None = None
         self.frames = 0
         self.last_error = ""
 
@@ -110,7 +112,8 @@ class ReplaySource:
         from .radar_io import iter_frames
 
         wall0 = t0 = None
-        for i, (_, _, t, pts) in enumerate(iter_frames(str(self.pcr))):
+        frames = iter_frames(str(self.pcr), device_frame_id=True)
+        for i, (_, counter, t, pts) in enumerate(frames):
             if i < self.skip:
                 continue
             if t0 is None:
@@ -120,4 +123,5 @@ class ReplaySource:
                 if wait > 0:
                     time.sleep(wait)
             self.frames += 1
+            self.frame_id = counter
             yield float(t), np.asarray(pts, dtype=np.float32)

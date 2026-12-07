@@ -5,7 +5,7 @@ rem The relay on kb PC must be started with:  --control 0.0.0.0:29180
 rem Keep this file ASCII only: cmd misreads lines in UTF-8 batch files that contain Korean.
 
 rem [CHECK AND CHANGE!!] kb PC address on the radar Wi-Fi (run ipconfig on kb PC, 192.168.30.x)
-if not defined KB_IP set "KB_IP=192.168.30.11"
+if not defined KB_IP set "KB_IP=192.168.30.12"
 
 if "%KB_IP%"=="192.168.30.x" (
   echo [ERROR] Open this file in Notepad and set KB_IP to the kb PC address.

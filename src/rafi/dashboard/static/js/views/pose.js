@@ -287,8 +287,9 @@
   }
   // ---------- 칸 보기 · 자세 보기 ----------
   // 한 그림에 겹쳐 그리면 사람이 경보 구역을 가린다. 왼쪽은 칸과 경보 구역만, 오른쪽은 사람만 그린다
-  function poseColumns() {
-    const node = element("div", "pose-cols");
+  // combined=true: 칸 공간과 사람을 한 화면에 그린다 (장비 화면의 실시간 자세). 사람은 칸 안 참조 위치에 둔다
+  function poseColumns(combined = false) {
+    const node = element("div", combined ? "pose-cols single" : "pose-cols");
     const column = (title, note) => {
       const col = element("div", "pose-col");
       const stage = element("div", "stage pose-stage");
@@ -297,6 +298,18 @@
       node.append(col);
       return viewer;
     };
+    if (combined) {
+      const view = column("칸 안의 자세", "사람은 칸 가운데 참조 위치에 그립니다. 칸 안의 실제 위치는 아닙니다.");
+      return {
+        node,
+        setPose: (clip, frame) => view.setPose(clip, frame),
+        setRoom(room, roi, grade) {
+          if (!room) return;
+          view.setScene({ room, grades: new Map(roi ? [[roi, grade]] : []), poseStyle: "joints", selected: null,
+            layers: { fixtures: true, zones: false, sensor: true } });
+        },
+      };
+    }
     const roomView = column("칸 보기", "경보가 난 구역을 표시합니다. 사람 자세는 오른쪽에 있습니다.");
     const bodyView = column("자세 보기", "관절 위치만 그립니다. 칸 안의 실제 위치는 아닙니다.");
     return {
@@ -326,16 +339,49 @@
   };
   const LIVE_STATE = { tracking_gap: "추적할 사람 없음", warming_up: "준비 중", reacquiring: "다시 찾는 중" };
 
-  function createLive(title = "실시간 자세", extraNote = "") {
+  // 12관절 골반 기준 cm. 몸을 돌리거나 숙여도 바뀌지 않는 길이와 좌우 축만 검사한다.
+  const LIVE_LIMB_LIMITS = [
+    [0, 2, 6, 55], [1, 3, 6, 55], [2, 4, 5, 65], [3, 5, 5, 65],
+    [6, 8, 12, 75], [7, 9, 12, 75], [8, 10, 12, 75], [9, 11, 12, 75],
+  ];
+  function plausibleLiveBody(xyz) {
+    if (!Array.isArray(xyz) || xyz.length !== 36 || !xyz.every(Number.isFinite)) return false;
+    const axis = (left, right) => [0, 1, 2].map(k => xyz[3 * right + k] - xyz[3 * left + k]);
+    const shoulders = axis(0, 1), hips = axis(6, 7);
+    const shoulderWidth = Math.hypot(...shoulders), hipWidth = Math.hypot(...hips);
+    if (shoulderWidth < 9 || shoulderWidth > 75 || hipWidth < 4 || hipWidth > 45) return false;
+    const lateralDot = shoulders.reduce((dot, n, k) => dot + n * hips[k], 0);
+    if (lateralDot < -0.5 * shoulderWidth * hipWidth) return false;
+    const torso = Math.hypot(...[0, 1, 2].map(k =>
+      (xyz[k] + xyz[3 + k] - xyz[18 + k] - xyz[21 + k]) / 2));
+    if (torso < 16 || torso > 85) return false;
+    return LIVE_LIMB_LIMITS.every(([a, b, min, max]) => {
+      const length = Math.hypot(...axis(a, b));
+      return length >= min && length <= max;
+    });
+  }
+
+  function maxJointStep(a, b) {
+    let step = 0;
+    for (let k = 0; k < 36; k += 3) {
+      step = Math.max(step, Math.hypot(a[k] - b[k], a[k + 1] - b[k + 1], a[k + 2] - b[k + 2]));
+    }
+    return step;
+  }
+
+  function createLive(title = "실시간 자세", extraNote = "", options = {}) {
     const node = element("section", "panel pose pose-live");
     const head = element("div", "panel-head");
     const chip = element("span", "chip bad");
     head.append(element("h2", "", title), chip);
-    const cols = poseColumns();
+    const cols = poseColumns(Boolean(options.combined));
     node.append(head, cols.node, element("p", "muted small pose-note",
       "레이더로 추정한 실시간 자세입니다. 팔 위치는 오차가 크고(손목 약 21cm), 칸 안의 실제 위치는 아닙니다. 경보 판단은 이 자세와 별개로 규칙이 합니다."));
     if (extraNote) node.append(element("p", "muted small pose-note", extraNote));
     let lastAt = 0, cleared = true, label = "";
+    let accepted = null, candidate = null, painted = null, animation = null;
+    let sceneRoom, sceneRoi, sceneGrade, expiry = null;
+    const holdMs = 140; // 한두 장의 이상치만 마지막 정상 자세로 넘긴다.
 
     function setChip(ok, text) {
       if (label === `${ok}|${text}`) return;
@@ -343,23 +389,56 @@
       chip.className = `chip ${ok ? "ok" : "bad"}`;
       chip.replaceChildren(element("span", "dot"), text);
     }
+    function paint() {
+      animation = null;
+      const visible = accepted && Date.now() - accepted.at <= holdMs ? accepted : null;
+      if (visible !== painted || (!visible && !cleared)) {
+        cols.setPose(LIVE_CLIP, [0, visible?.xyz || null, visible?.valid || null]);
+        painted = visible;
+        cleared = !visible;
+      }
+    }
+    function schedulePaint() {
+      if (animation === null) animation = requestAnimationFrame(paint);
+    }
     function show({ frame, at }) {
       lastAt = at;
-      const joints = frame.joints_cm;
-      if (!joints && cleared) {
-        // 이미 지워져 있으면 다시 그리지 않는다
+      clearTimeout(expiry);
+      const xyz = frame.joints_cm;
+      if (!xyz || frame.held || frame.ready === false) {
+        candidate = accepted = null;
+        setChip(true, LIVE_STATE[frame.state] || "자세 없음");
       } else {
-        cols.setPose(LIVE_CLIP, [0, joints || null, joints ? frame.valid : null]);
-        cleared = !joints;
+        const parsed = Date.parse(frame.at);
+        const stamp = Number.isFinite(parsed) ? parsed : at;
+        const entry = { xyz, valid: frame.valid, stamp, at };
+        const dt = accepted ? stamp - accepted.stamp : Infinity;
+        // 신호가 이어지는데 한 관절이 한 번에 크게 건너뛰면 다음 관측으로 확인한다.
+        const plausible = plausibleLiveBody(xyz);
+        const jump = plausible && dt >= 0 && dt <= 220 &&
+          maxJointStep(accepted.xyz, xyz) > Math.max(18, 0.32 * dt);
+        const confirmed = jump && candidate && stamp > candidate.stamp && stamp - candidate.stamp <= 160 &&
+          maxJointStep(candidate.xyz, xyz) <= Math.max(16, 0.32 * (stamp - candidate.stamp));
+        if (plausible && (!jump || confirmed)) {
+          accepted = entry;
+          candidate = null;
+          setChip(true, "자세 수신 중");
+        } else {
+          candidate = plausible ? entry : null;
+          if (accepted) {
+            const remaining = holdMs - (Date.now() - accepted.at);
+            if (remaining <= 0) accepted = null;
+            else expiry = setTimeout(() => { accepted = null; schedulePaint(); }, remaining);
+          }
+          setChip(false, "자세 재확인 중");
+        }
       }
-      setChip(true, joints ? "자세 수신 중" : LIVE_STATE[frame.state] || "자세 없음");
+      schedulePaint();
     }
     function check() {
       if (!node.isConnected || Date.now() - lastAt <= LIVE_STALE_MS) return;
-      if (!cleared) {
-        cols.setPose(LIVE_CLIP, [0, null, null]);
-        cleared = true;
-      }
+      accepted = candidate = null;
+      schedulePaint();
       setChip(false, lastAt ? "신호 없음" : "신호 기다리는 중");
     }
 
@@ -373,11 +452,17 @@
     return {
       node,
       setRoom(room, roi, grade) {
+        if (room === sceneRoom && roi === sceneRoi && grade === sceneGrade) return;
+        sceneRoom = room;
+        sceneRoi = roi;
+        sceneGrade = grade;
         cols.setRoom(room, roi, grade);
       },
       stop() {
         unsubscribe();
         clearInterval(timer);
+        clearTimeout(expiry);
+        if (animation !== null) cancelAnimationFrame(animation);
       },
     };
   }

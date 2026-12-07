@@ -12,8 +12,8 @@
   - 좌표는 radar_pose의 12관절(골반 기준, 추정 미터)을 시연 자료와 같은 변환으로 cm로 바꾼다.
   - 칸 안의 실제 위치는 없다. placement를 넣지 않으므로 화면은 문 쪽 참조 위치에 둔다.
 
-시각: 프레임에 찍는 시각은 서버가 받은 때의 시계다. 경보 판단과 자세 프로그램이 같은 PC에서 돌고
-같은 점군을 받으므로 수십~수백 ms 안에서 맞는다. PC가 다르면 시계를 맞춰야 한다.
+시각: 실시간 송신기가 보낸 관측 시각을 경보·클립과 맞춘다. 송신기와 서버는 시계를 맞춰야 한다.
+관측 시각이 없는 이전 버전은 서버 수신 시각을 사용한다.
 
 이 파일은 FastAPI 없이 시험할 수 있게 FastAPI를 가져오지 않는다 (표준 라이브러리 + pydantic).
 """
@@ -41,7 +41,7 @@ from rafi.common.messages import Alert, Envelope, Model
 KEEP_SEC = 120.0  # 자세를 쌓아 두는 시간
 BEFORE_SEC = 30.0  # 사건 시작 앞쪽 (팀 협의: 앞뒤 30초)
 AFTER_SEC = 30.0  # 사건이 끝난 뒤쪽
-LIVE_MIN_INTERVAL_SEC = 0.1  # 화면으로 보내는 자세 프레임 간격 (초당 최대 10개)
+LIVE_MIN_INTERVAL_SEC = 0.04  # 화면으로 보내는 자세 프레임 간격. 자세는 약 0.052초마다 오므로 거의 다 보낸다 (0.1이면 두 장 중 하나가 버려져 초당 7~8장)
 STALE_SEC = 3.0  # 이 시간 동안 아무것도 안 오면 연결이 죽은 것으로 본다
 
 JOINTS = [
@@ -80,7 +80,7 @@ def to_clip_xyz(display_m: list[list[float]]) -> list[float] | None:
 
 @dataclass(frozen=True)
 class PoseFrame:
-    at: datetime  # 서버가 받은 시각
+    at: datetime  # 점군 관측 시각 (이전 송신기는 서버 수신 시각)
     xyz: list[float] | None  # 36개(cm). 자세가 없으면 None
     valid: str | None  # 관절별 "1"/"0"
     state: str
@@ -295,7 +295,22 @@ class PoseFeed:
         if event == "health":
             self.health = payload
         elif event == "pose":
-            frame = frame_from_event(payload, datetime.now().astimezone())
+            received = datetime.now().astimezone()
+            at = received
+            stamp = payload.get("observed_at")
+            if isinstance(stamp, str):
+                try:
+                    observed = datetime.fromisoformat(stamp)
+                    if observed.tzinfo is not None and observed <= received:
+                        at = observed
+                except ValueError:
+                    pass
+            if (received - at).total_seconds() > KEEP_SEC:
+                return
+            last = self.buffer.last_at()
+            if last is not None and at <= last and at != received:
+                return  # 재구독 때 다시 받은 관측이나 늦게 도착한 과거 프레임
+            frame = frame_from_event(payload, at)
             self.last_state = frame.state
             self.buffer.add(frame)
             now = time.monotonic()

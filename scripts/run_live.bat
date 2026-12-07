@@ -76,7 +76,12 @@ if "%POSE_RUNNING%"=="1" (
   echo [1/2] 자세 프로그램 - 이미 켜져 있어 그대로 씁니다
 ) else (
   echo [1/2] 자세 프로그램 ^(점군 받기^)
+  rem Small per-frame matrix operations share this PC with the dashboard.
+  setlocal
+  set "OPENBLAS_NUM_THREADS=1"
+  set "MKL_NUM_THREADS=1"
   start "자세 프로그램" /d "%POSE_DIR%" cmd /k python -m radar_pose --source push
+  endlocal
   timeout /t 4 >nul
 )
 

@@ -42,10 +42,11 @@ def frame_to_array(frame) -> np.ndarray:
     )
 
 
-def iter_frames(pcr_path, session_index: int | None = None):
+def iter_frames(pcr_path, session_index: int | None = None, *, device_frame_id: bool = False):
     """(세션 이름, 프레임 번호, 시각[초], 포인트 배열)을 하나씩 내보낸다.
 
     - 시각: 세션 시작부터 누적한 시간. deltaUs가 '직전 프레임과의 간격'이라 누적해서 만든다.
+    - device_frame_id가 참이면 세션 내 인덱스 대신 기록된 센서 프레임 번호를 내보낸다.
     - session_index를 주면 그 세션만, 안 주면 모든 세션을 차례대로.
     """
     rec = load(pcr_path)
@@ -54,7 +55,7 @@ def iter_frames(pcr_path, session_index: int | None = None):
         t_us = 0
         for i, f in enumerate(s.frames):
             t_us += f.delta_us
-            yield s.name, i, t_us / 1e6, frame_to_array(f)
+            yield s.name, f.frame_count if device_frame_id else i, t_us / 1e6, frame_to_array(f)
 
 
 def summarize(pcr_path) -> None:

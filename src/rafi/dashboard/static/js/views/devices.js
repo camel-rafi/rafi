@@ -80,7 +80,7 @@
         const value = await api.getPoseStatus();
         poseCard.replaceChildren(poseStatusCard(value));
         if (value.enabled && !live) {
-          live = RaFi.pose.createLive("실시간 자세 (확인용)");
+          live = RaFi.pose.createLive("실시간 자세 (확인용)", "", { combined: true });
           liveSlot.replaceChildren(live.node);
         } else if (!value.enabled && live) {
           live.stop();

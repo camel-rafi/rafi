@@ -205,7 +205,9 @@ rf_room:
   move_db: 3
   move_ticks: 3
   move_window: 4
-  move_hold_sec: 30
+  move_hold_sec: 5
+
+  
 device_timeout_sec: 30
 fusion_window_sec: 120
 cleaning_windows:

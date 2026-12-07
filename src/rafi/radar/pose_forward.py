@@ -16,32 +16,38 @@ import os
 import queue
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 
 
 class PoseForwarder:
     """ok / errors / dropped: 보낸 수, 실패 수, 버린 수. last_error: 마지막 실패 이유."""
 
-    def __init__(self, base_url: str, timeout_s: float = 1.0, max_queue: int = 30):
+    def __init__(self, base_url: str, timeout_s: float = 1.0, max_queue: int = 30,
+                 *, max_age_s: float | None = None):
         self.url = base_url.rstrip("/") + "/ingest"
         self.timeout_s = timeout_s
+        self.max_age_s = max_age_s
         self.ok = 0
         self.errors = 0
         self.dropped = 0
         self.last_error = ""
-        self._n = 0
         self._pending = 0  # 대기열에 있거나 전송 중인 프레임 수
         self._lock = threading.Lock()
         self._token = os.environ.get("RADAR_POSE_TOKEN", "")
         self.q: queue.Queue = queue.Queue(max_queue)
         threading.Thread(target=self._loop, daemon=True).start()
 
-    def send(self, t: float, pts) -> None:
+    def send(self, t: float, pts, frame_id: int | None = None) -> None:
         """프레임 하나를 대기열에 넣는다 (기다리지 않음). 가득 차면 가장 오래된 프레임을 버린다."""
-        self._n += 1
-        frame = {"t_ns": int(t * 1e9), "frame_id": self._n,
-                 "points": [[float(v) for v in row[:5]] for row in pts]}
+        # 프레임 번호가 없는 소스는 매퍼의 호스트 시각 판정을 사용한다.
+        points = pts[:, :5].tolist() if hasattr(pts, "ndim") else [[float(v) for v in row[:5]] for row in pts]
+        frame = {"t_ns": int(t * 1e9), "frame_id": frame_id, "points": points}
+        if self.max_age_s is not None:
+            wall = time.time() - (time.monotonic() - t)
+            frame["observed_at"] = datetime.fromtimestamp(wall, UTC).isoformat(timespec="microseconds")
         with self._lock:
             self._pending += 1
         try:
@@ -59,9 +65,8 @@ class PoseForwarder:
         with self._lock:
             self._pending -= 1
 
-    def flush(self, timeout_s: float = 3.0) -> None:
+    def flush(self, timeout_s: float = 4.0) -> None:
         """대기 중이거나 전송 중인 프레임이 모두 끝날 때까지 기다림 (끝낼 때)."""
-        import time
         end = time.monotonic() + timeout_s
         while self._pending > 0 and time.monotonic() < end:
             time.sleep(0.02)
@@ -70,7 +75,10 @@ class PoseForwarder:
         while True:
             frame = self.q.get()
             try:
-                self._post(frame)
+                if self.max_age_s is not None and time.monotonic() - frame["t_ns"] / 1e9 > self.max_age_s:
+                    self.dropped += 1
+                else:
+                    self._post(frame)
             except Exception as e:  # noqa: BLE001 - 보내기 실패로 이 스레드가 죽으면 안 된다
                 self.errors += 1
                 self.last_error = f"{type(e).__name__}: {e}"

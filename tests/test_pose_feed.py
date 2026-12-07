@@ -302,3 +302,13 @@ def test_feed_reports_error_when_pose_program_is_down():
         assert status["fresh"] is False and status["error"]
     finally:
         feed.stop()
+
+
+def test_capture_time_survives_delivery_delay_and_reconnect():
+    seen = []
+    feed = PoseFeed("http://localhost", PoseBuffer(), seen.append, min_interval_s=0)
+    ts = datetime.now().astimezone() - timedelta(seconds=4)
+    for offset in (0, 0, -1, 1):
+        capture = ts + timedelta(milliseconds=offset)
+        feed._handle("pose", json.dumps({"observed_at": capture.isoformat(), "pose": {"display": joints()}}))
+    assert [f.at for f in seen] == [ts, ts + timedelta(milliseconds=1)]
